@@ -18,7 +18,7 @@ hardware measurement on a current core.
 | FSCALE count | an integer in [-2^15, 2^15); outside it, undefined and no exception | any value; the count truncates toward zero | `extended::scale` |
 | FPREM quotient bits | the three low bits go to C3, C1 and C0, and for a quotient below 4 or 2 the unused bits keep their value from before the instruction | C0, C3 and C1 receive quotient bits 2, 1 and 0 and nothing else | the caller maps `Reduction::Complete(q)` to the condition codes |
 | Infinity | projective or affine closure, chosen by the control word | affine only | not modeled |
-| Unnormal operands | accepted as valid operands, including FPREM's dividend | invalid operation (measured: FSCALE and the comparisons raise IE) | the caller rejects them |
+| Unnormal operands | accepted as valid operands, including FPREM's dividend | invalid operation (measured: FSCALE raises IE; the comparisons were not run on unnormals) | the caller rejects them |
 | Constants | fixed 64-bit values | rounded by the control word's direction (measured on K8 through Zen 4 and an Intel Xeon) | `extended::constant` |
 
 ## What follows for a caller

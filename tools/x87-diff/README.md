@@ -3,8 +3,8 @@
 `x87-diff` runs softfpu's x87 kernels and the host FPU on the same operands
 and compares the result registers, the exception flags in the status word, and
 the condition codes C0 through C3. It lives outside the library because the
-library forbids `unsafe` and the harness needs inline assembly. It builds on
-x86-64 only.
+library forbids `unsafe` and the harness needs inline assembly. It runs on
+x86-64; on any other architecture it compiles and exits with status 2.
 
 ```sh
 cd tools/x87-diff
@@ -15,8 +15,9 @@ cargo run --release -- dump            # FXAM and constant-load readings
 Each case runs under all four rounding controls. FSCALE, FPREM, FPREM1 and
 the transcendentals also run with the overflow and underflow exceptions
 unmasked. The harness reads the state with FNSAVE, a no-wait instruction, so
-a pending unmasked exception cannot fault before the read. The comparison
-leaves out DE, which the instruction caller reports.
+a pending unmasked exception cannot fault before the read. The comparisons of
+FSCALE, FXTRACT, FPREM, FPREM1 and the transcendentals leave out DE, which the
+instruction caller reports; the arithmetic and FLD checks compare it.
 
 ## Coverage
 
@@ -34,8 +35,9 @@ recorded Intel results.
 Operands include zeros, infinities, quiet and signalling NaNs with payloads,
 denormals, the exponent extremes, and values near the exponent of the other
 operand so that FPREM and FPREM1 reach both complete and partial reductions.
-FXAM, FABS and FCHS also see unnormals, pseudo-denormals, pseudo-infinities
-and pseudo-NaNs. The comparisons and FRNDINT use canonical operands.
+FXAM, FABS and FCHS also see unnormals in `check`; `dump` prints the readings
+for pseudo-denormals, pseudo-infinities and pseudo-NaNs without comparing them.
+The comparisons and FRNDINT use canonical operands.
 
 ## Calibration
 
@@ -58,11 +60,12 @@ The harness leaves some outcomes unchecked: the x87 stack-top field of the
 status word, and the exact AMD result of FSCALE by a zero count with UE
 unmasked (it counts as `split=zero`). `FISTTP` is skipped when the CPU lacks
 SSE3, and each skip prints a line.
+
 ## Vendor splits
 
 | Instruction | Case | Intel | AMD |
 |---|---|---|---|
-| FSIN, FCOS, FSINCOS, FPTAN, F2XM1, FYL2X, FYL2XP1, FPATAN | finite operands | matches the library (bit for bit on 20,000 operand pairs under each of four rounding controls, 80,000 cases per configuration, on a cloud-VM Xeon, with all four rounding controls, and masked and unmasked, including the non-finite operands the generator draws) | 6 to 33 percent of sampled finite operands return different bits or a different C1, depending on the instruction (measured with 80,000 cases per configuration; no ulp distance was computed) |
+| FSIN, FCOS, FSINCOS, FPTAN, F2XM1, FYL2X, FYL2XP1, FPATAN | finite operands | matches the library: 0 mismatches in every configuration of the retained 16,000-case run on a cloud-VM Xeon (4,000 operand pairs under each of four rounding controls, masked and unmasked, including the non-finite operands the generator draws); a 20,000-pair run (80,000 cases per configuration) also showed 0, with its log not retained | on a K8, the retained run shows result bits that differ in 1.4 percent (FPATAN) to 20.7 percent (FSINCOS) of the 16,000 cases, condition codes that differ in 1.2 to 23.0 percent, and status flags that differ in at most 0.23 percent; no ulp distance was computed |
 | FSCALE with UE unmasked | denormal ST(0), count exactly zero | returns ST(0) unchanged, DE only | raises UE and adjusts the exponent |
 
 AMD results are identical from K8 through Zen 4 on every configuration of a
@@ -74,9 +77,9 @@ the FSCALE cases and does not fail the run.
 
 Each configuration line of the value, arithmetic and memory blocks ends with a
 `digest`: a hash of the hardware results on the operands that configuration ran
-(the registers and the full status word, DE included; the memory blocks add the
-bytes stored). FBSTP, FBLD, FXAM, FABS, FCHS, the comparisons and the constant
-loads print a verdict and no digest. The operands come from a fixed seed, so two hosts that run
+(ST(0), ST(1), the exception flags and the condition codes; the memory blocks add
+the bytes stored). FBSTP, FBLD, FXAM, FABS, FCHS, FCOM, FUCOM, FTST, FRNDINT and
+the constant loads print a verdict and no digest; FCOMI and FUCOMI print one. The operands come from a fixed seed, so two hosts that run
 the same `cases` count and print the same digest returned the same bits. Run
 the same count everywhere to compare.
 
@@ -129,13 +132,15 @@ arming gate.
 
 `x87-diff cycles <instruction>` runs one native loop alone, so `perf stat -x, -e
 cycles:u` around it counts core cycles, which do not depend on the clock. Each
-loop pass holds four instructions between a load of the operands and a pop of
-the results. Subtracting the matching load-and-pop baseline (4.0 cycles per
-pass for one operand, 8.1 for two) leaves the instruction. The baseline equals
+loop pass repeats four times a load of the operands, the instruction and a pop
+of the results. Subtracting the matching load-and-pop baseline (4.0 cycles per
+repetition for one operand, 8.1 for two) leaves the instruction. The baseline equals
 the 4-cycle reciprocal throughput that Agner Fog's tables list for FLD m80 on
 Zen 3, which checks the method.
 
-On a Zen 3 core, with operands 0.7 and 1.3 (best of three runs):
+On a Zen 3 core, with operands 0.7 and 1.3 except F2XM1 (0.3), FYL2X (3.7 and
+1.1), FYL2XP1 (0.2 and 1.1), FSCALE (count 3.0) and FPREM and FPREM1 (7.3 and
+1.1), best of three runs:
 
 | Instruction | Cycles | Agner Fog, Zen 3 |
 |---|---|---|
@@ -143,7 +148,7 @@ On a Zen 3 core, with operands 0.7 and 1.3 (best of three runs):
 | FSCALE | 3.0 | throughput 4 |
 | FSQRT | 7.0 | throughput 10 |
 | FPREM, FPREM1 (one step) | 8.7, 11.9 | throughput 14 to 50 |
-| FCOS, FSIN (odd and even quadrants) | 40.8, 136.5 | latency 50 to 140, 40 to 200 |
+| FCOS, FSIN at 0.7 (an even quadrant) | 40.8, 136.5 | latency 50 to 140, 40 to 200 |
 | FSINCOS | 92.0 | latency 80 to 150 |
 | FPTAN | 33.6 | latency 60 to 120 |
 | F2XM1, FYL2X | 22.3, 43.1 | latency 50 to 60, 40 to 60 |

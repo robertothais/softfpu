@@ -67,14 +67,20 @@ extern "C" fn report_code(_: c_int, info: *mut libc::siginfo_t, _: *mut c_void) 
 }
 
 // Runs in a forked child: unmask one exception, raise it, and exit with the
-// si_code of the SIGFPE, or 100 when no signal arrives.
+// si_code of the SIGFPE, or NO_SIGNAL when none arrives. Linux si_code values
+// for SIGFPE run from 1 to 15, so a code outside that range is not a signal.
+const NO_SIGNAL: i32 = 100;
+const SIGNAL_CODES: core::ops::RangeInclusive<i32> = 1..=15;
+
 fn child(which: usize) -> ! {
     // SAFETY: the child owns its own process state; the pointers name live arrays.
     unsafe {
         let mut action: libc::sigaction = core::mem::zeroed();
         action.sa_sigaction = report_code as *const () as usize;
         action.sa_flags = libc::SA_SIGINFO;
-        libc::sigaction(libc::SIGFPE, &action, core::ptr::null_mut());
+        if libc::sigaction(libc::SIGFPE, &action, core::ptr::null_mut()) != 0 {
+            libc::_exit(NO_SIGNAL + 1);
+        }
         let cw: u16 = 0x037F & !TRIGGERS[which].bit;
         macro_rules! go {
             ($($line:literal),+) => {
@@ -122,7 +128,7 @@ fn child(which: usize) -> ! {
                 "/* {d}{mx}{mn} */"
             ),
         }
-        libc::_exit(100)
+        libc::_exit(NO_SIGNAL)
     }
 }
 
@@ -135,8 +141,19 @@ fn signal_codes() -> bool {
                 0 => child(i),
                 pid if pid > 0 => {
                     let mut status = 0;
-                    libc::waitpid(pid, &mut status, 0);
-                    if libc::WIFEXITED(status) {
+                    let mut waited;
+                    loop {
+                        waited = libc::waitpid(pid, &mut status, 0);
+                        let interrupted = waited < 0
+                            && std::io::Error::last_os_error().kind()
+                                == std::io::ErrorKind::Interrupted;
+                        if !interrupted {
+                            break;
+                        }
+                    }
+                    if waited != pid {
+                        -3
+                    } else if libc::WIFEXITED(status) {
                         libc::WEXITSTATUS(status)
                     } else {
                         -1
@@ -153,7 +170,7 @@ fn signal_codes() -> bool {
             }
             // A signal must arrive: a non-positive code means the child
             // exited normally or crashed.
-            None if code > 0 => "observed",
+            None if SIGNAL_CODES.contains(&code) => "observed",
             None => {
                 clean = false;
                 "NO SIGNAL"
@@ -224,7 +241,10 @@ fn architectural(image: &[u8; 108]) -> Vec<u8> {
     [&image[0..2], &image[4..6], &image[8..10], &image[28..108]].concat()
 }
 
+static CLOBBERED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 extern "C" fn clobber(_: c_int) {
+    CLOBBERED.store(true, std::sync::atomic::Ordering::SeqCst);
     // SAFETY: the handler only initializes the FPU and loads a constant.
     unsafe {
         asm!("fninit", "fld1", out("st(0)") _, out("st(1)") _, out("st(2)") _, out("st(3)") _,
@@ -283,12 +303,18 @@ fn preservation() -> bool {
     clean &= same;
     // Signal delivery: the handler clobbers the FPU, and sigreturn must restore it.
     let before = load_state();
+    CLOBBERED.store(false, std::sync::atomic::Ordering::SeqCst);
     // SAFETY: a plain handler is installed and raised on this thread.
-    unsafe {
-        libc::signal(libc::SIGUSR1, clobber as *const () as usize);
-        libc::raise(libc::SIGUSR1);
-    }
+    let raised = unsafe {
+        libc::signal(libc::SIGUSR1, clobber as *const () as usize) != libc::SIG_ERR
+            && libc::raise(libc::SIGUSR1) == 0
+    };
     let after = save_state();
+    let ran = raised && CLOBBERED.load(std::sync::atomic::Ordering::SeqCst);
+    if !ran {
+        println!("kernel  signal delivery: the clobbering handler did not run FAILED");
+        clean = false;
+    }
     let same = architectural(&before) == architectural(&after);
     println!(
         "kernel  signal delivery with a handler that clobbers the FPU: {}",

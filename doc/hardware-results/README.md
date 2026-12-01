@@ -22,4 +22,6 @@ differs from them on the eight transcendentals (masked and unmasked) and on FSCA
 with UE unmasked, which is the split recorded in `tools/x87-diff/README.md`.
 The runs are single samples of 4,000 operand pairs per configuration; they do not
 establish behavior outside the sampled operands. Digests cover the sampled
-transcendental, arithmetic and memory rows; FXAM, FABS, FCHS, the comparisons, FRNDINT, BCD and the constants print no digest.
+transcendental, arithmetic and memory rows; FXAM, FABS, FCHS, FCOM, FUCOM, FTST, FRNDINT, BCD and the constants print no digest; FCOMI and FUCOMI do.
+
+The raw files come from harness revisions before the 2^63 + 0.5 operand fix in the arithmetic edge cases, so the `arch` digests of the arithmetic rows can differ from a rerun at the current revision; the comparison between the files stays valid because all six ran one revision.

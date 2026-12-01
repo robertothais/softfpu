@@ -235,7 +235,9 @@ pub fn memory(cases: u64, examples: usize) -> bool {
                     0 => (n, 1u64 << 63),
                     1 => (n - 1, !0u64 << (64 - n)),
                     2 => (n - 1, !0u64 << (63 - n)),
-                    _ => (n, 1u64 << 63 | 1 << (62 - n)),
+                    // 2^n + 0.5 needs a bit below the unit digit; at n = 63 the
+                    // smallest step above 2^n is one unit, so the third bit is 1.
+                    _ => (n, 1u64 << 63 | if n == 63 { 1 } else { 1u64 << (62 - n) }),
                 };
                 Extended {
                     sign_exponent: negative | (0x3FFF + e),

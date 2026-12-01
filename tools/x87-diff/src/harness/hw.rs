@@ -164,6 +164,9 @@ sequence!(fsqrt, "fld tbyte ptr [{a}]", "fsqrt");
 sequence!(fist16, "fld tbyte ptr [{a}]", "fistp word ptr [{m}]");
 sequence!(fist32, "fld tbyte ptr [{a}]", "fistp dword ptr [{m}]");
 sequence!(fist64, "fld tbyte ptr [{a}]", "fistp qword ptr [{m}]");
+// FISTTP is an SSE3 instruction. The only caller, `arith::memory`, runs these
+// three after checking `is_x86_feature_detected!("sse3")`; on a CPU without
+// SSE3 the instruction raises #UD.
 sequence!(fisttp16, "fld tbyte ptr [{a}]", "fisttp word ptr [{m}]");
 sequence!(fisttp32, "fld tbyte ptr [{a}]", "fisttp dword ptr [{m}]");
 sequence!(fisttp64, "fld tbyte ptr [{a}]", "fisttp qword ptr [{m}]");
