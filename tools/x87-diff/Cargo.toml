@@ -1,0 +1,16 @@
+[package]
+name = "x87-diff"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Differential test of softfpu against the host x87 FPU"
+license = "MIT"
+
+[dependencies]
+softfpu = { path = "../.." }
+libc = "0.2"
+
+[workspace]
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
