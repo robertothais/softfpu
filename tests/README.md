@@ -43,6 +43,13 @@ The SHA-256 hashes of the archives are:
 6d4bdf0096b48a653aa59fc203a9e5fe18b5a58d7a1b715107c7146776a0aad6  TestFloat-3e.zip
 ```
 
+## Hardware differential
+
+`tools/x87-diff` compares the x87 kernels with the host FPU on randomized and
+structured operands, including unmasked overflow and underflow, partial
+remainders and noncanonical encodings. See its README for the instruction
+classes and the vendor caveat for the transcendentals.
+
 ## Recorded x87 transcendental results
 
 `transcendental.rs` replays `data/x87-transcendentals.bin` through the kernels

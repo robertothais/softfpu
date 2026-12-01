@@ -65,6 +65,9 @@ NaN policy.
     exponent.
   - The values of `fscale`, `fxtract`, `fprem`, `fprem1` and the packed BCD
     instructions, including the progress of a partial remainder.
+  - FXAM classification (`extended::classify`), the seven constant loads with
+    their rounding-control dependence (`extended::constant`), FABS and FCHS,
+    and the FCOM, FUCOM and FTST condition codes (`extended::relation_codes`).
   - x87 transcendentals: `sin` (`fsin`), `cos` (`fcos`), `sin_cos` (`fsincos`),
     `tan` (`fptan`), `atan2` (`fpatan`), `exp2m1` (`f2xm1`), `y_log2` (`fyl2x`)
     and `y_log2p1` (`fyl2xp1`).
