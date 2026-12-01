@@ -952,6 +952,13 @@ pub fn main() {
             }
         }
         Some("cycles") => bench::cycles(args.get(2).map_or("base1", String::as_str)),
+        Some("chain") => {
+            let passes = args
+                .get(3)
+                .and_then(|p| p.parse().ok())
+                .unwrap_or(2_000_000);
+            bench::chain(args.get(2).map_or("nop", String::as_str), passes)
+        }
         _ => eprintln!("usage: x87-diff check [cases] | dump | bench"),
     }
 }

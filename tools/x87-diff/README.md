@@ -144,10 +144,10 @@ On a Zen 3 core, with operands 0.7 and 1.3 except F2XM1 (0.3), FYL2X (3.7 and
 
 | Instruction | Cycles | Agner Fog, Zen 3 |
 |---|---|---|
-| FXTRACT | 5.0 | throughput 5 |
-| FSCALE | 3.0 | throughput 4 |
-| FSQRT | 7.0 | throughput 10 |
-| FPREM, FPREM1 (one step) | 8.7, 11.9 | throughput 14 to 50 |
+| FXTRACT | 5.0 | reciprocal throughput 5 |
+| FSCALE | 3.0 | reciprocal throughput 4 |
+| FSQRT | 7.0 | reciprocal throughput 10 |
+| FPREM, FPREM1 (one step) | 8.7, 11.9 | reciprocal throughput 14 to 50 |
 | FCOS, FSIN at 0.7 (an even quadrant) | 40.8, 136.5 | latency 50 to 140, 40 to 200 |
 | FSINCOS | 92.0 | latency 80 to 150 |
 | FPTAN | 33.6 | latency 60 to 120 |
@@ -155,6 +155,39 @@ On a Zen 3 core, with operands 0.7 and 1.3 except F2XM1 (0.3), FYL2X (3.7 and
 | FYL2XP1, FPATAN | 133.3, 170.2 | latency 40 to 180, 50 to 180 |
 
 The loops overlap iterations, so the counts are throughput, which is why
-several fall below Fog's latency ranges. FADD, FMUL, FDIV, FRNDINT, FXAM and
-FCOM cost less than the load and pop around them and read as zero, so this
-method does not measure them; a dependent chain would.
+several fall below Fog's latency ranges. The load that precedes each
+instruction also overlaps its execution, so the subtracted counts are lower
+bounds for pipelined instructions: FSCALE reads 3.0 against Fog's reciprocal
+throughput of 4, and FSQRT 7.0 against 10 (the raw counts are 11.1 each).
+Repeated runs of the microcoded transcendentals vary by up to 2 cycles. FADD, FMUL, FDIV, FRNDINT, FXAM and
+FCOM cost less than the load and pop around them and read as zero in that
+method, so `x87-diff chain <instruction>` measures them another way.
+
+### Dependent chains
+
+`chain` runs sixteen copies of one instruction per loop pass with no load or
+pop between them, two million passes, under `perf stat -x, -e cycles:u`.
+FADD, FMUL and FDIV feed ST(0) back into the next copy (second operands
+1e-9, 1.0 and 1.0, which keep ST(0) in the normal range) and FRNDINT rounds
+the integer 2.0, so each count is latency. FXAM and FCOM write no register
+the next copy reads, so their counts are throughput. `chain nop` runs the
+same loop with one pass, which counts process start and setup (0.30 million
+cycles, median of three); the table subtracts that and divides by 32 million
+instructions. The loop's own decrement and branch overlap the floating-point
+work and are not subtracted. Median of three runs on a Zen 3 core:
+
+| Instruction | Cycles | Agner Fog, Zen 3 |
+|---|---|---|
+| FADD | 6.55 | latency 6 to 7 |
+| FMUL | 6.55 | latency 6 to 7 |
+| FDIV | 15.51 | latency 15 |
+| FRNDINT | 4.48 | latency 4 |
+| FXAM (throughput) | 0.50 | reciprocal throughput 0.5 |
+| FCOM (throughput) | 1.00 | reciprocal throughput 1 |
+
+FXAM and FCOM equal Fog's reciprocal throughputs (0.5 and 1), and FADD and
+FMUL fall inside his 6 to 7 latency range. FDIV and FRNDINT run about 0.5
+cycles above his 15 and 4. The operands are fixed: a denormal FDIV operand
+raised the count by about 4 cycles in an adversarial check, and lowering the
+precision control shortens FDIV (13.5 cycles at 53 bits, 10.5 at 24 bits), so
+the table holds for normal operands at 64-bit precision.

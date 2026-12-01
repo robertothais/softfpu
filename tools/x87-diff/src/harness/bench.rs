@@ -453,3 +453,70 @@ pub fn run() {
         }),
     );
 }
+
+// Runs a chain of dependent instructions alone, so `perf stat -e cycles:u` around
+// the process counts latency in core cycles. Each of the `passes` (two million
+// by default) holds sixteen instructions. FADD, FMUL and FDIV feed their result back through ST(0)
+// with a second operand that leaves the value in the normal range (a tiny
+// increment, 1.0 and 1.0); FRNDINT rounds an integer. FXAM and FCOM write no
+// register, so they have no chain: their run reports throughput on a fixed
+// operand. `nop` with one pass measures process start and setup alone, the baseline
+// the instruction counts subtract.
+pub fn chain(op: &str, passes: u64) {
+    let one = ext(1.0).to_bytes();
+    let two = ext(2.0).to_bytes();
+    let tiny = ext(1.0e-9).to_bytes();
+    macro_rules! chain {
+        ($setup:literal, $setup2:literal, $op:literal) => {{
+            // SAFETY: the pointers name live 10-byte buffers; the loop leaves the
+            // x87 stack empty and restores nothing it does not own.
+            unsafe {
+                asm!(
+                    "/* {a} {b} {t} */",
+                    "fninit",
+                    $setup,
+                    $setup2,
+                    "2:",
+                    $op, $op, $op, $op, $op, $op, $op, $op,
+                    $op, $op, $op, $op, $op, $op, $op, $op,
+                    "dec {n}",
+                    "jnz 2b",
+                    "fninit",
+                    a = in(reg) &one,
+                    b = in(reg) &tiny,
+                    t = in(reg) &two,
+                    n = inout(reg) passes => _,
+                    out("st(0)") _, out("st(1)") _, out("st(2)") _, out("st(3)") _,
+                    out("st(4)") _, out("st(5)") _, out("st(6)") _, out("st(7)") _,
+                    options(nostack),
+                );
+            }
+        }};
+    }
+    match op {
+        "nop" => chain!("fld tbyte ptr [{a}]", "fld tbyte ptr [{a}]", ""),
+        "fadd" => chain!(
+            "fld tbyte ptr [{b}]",
+            "fld tbyte ptr [{a}]",
+            "fadd st(0), st(1)"
+        ),
+        "fmul" => chain!(
+            "fld tbyte ptr [{a}]",
+            "fld tbyte ptr [{a}]",
+            "fmul st(0), st(1)"
+        ),
+        "fdiv" => chain!(
+            "fld tbyte ptr [{a}]",
+            "fld tbyte ptr [{a}]",
+            "fdiv st(0), st(1)"
+        ),
+        "frndint" => chain!("fld tbyte ptr [{t}]", "fld tbyte ptr [{t}]", "frndint"),
+        "fxam" => chain!("fld tbyte ptr [{a}]", "fld tbyte ptr [{a}]", "fxam"),
+        "fcom" => chain!("fld tbyte ptr [{a}]", "fld tbyte ptr [{t}]", "fcom st(1)"),
+        _ => {
+            eprintln!("unknown chain instruction {op}");
+            std::process::exit(2);
+        }
+    }
+    println!("chain {op} {} instructions", 16 * passes);
+}
