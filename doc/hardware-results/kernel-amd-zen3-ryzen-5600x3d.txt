@@ -1,0 +1,8 @@
+kernel  SIGFPE IE si_code=7   expected=Some(7) ok
+kernel  SIGFPE DE si_code=5   expected=None observed
+kernel  SIGFPE ZE si_code=3   expected=Some(3) ok
+kernel  SIGFPE OE si_code=4   expected=Some(4) ok
+kernel  SIGFPE UE si_code=5   expected=Some(5) ok
+kernel  SIGFPE PE si_code=6   expected=Some(6) ok
+kernel  context switches (300 yields and sleeps, a rival x87 thread on the same CPU): ok
+kernel  signal delivery with a handler that clobbers the FPU: ok

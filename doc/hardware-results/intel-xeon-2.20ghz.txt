@@ -1,0 +1,105 @@
+host vendor: GenuineIntel
+arch   fscale     cases=16000     value=0       flags=0       cc=0       special=0 split=0/0 digest=72ac2aeb98967101
+arch   fscale/un  cases=16000     value=0       flags=0       cc=0       special=0 split=0/0 digest=0c91234f17e92965
+arch   fxtract    cases=16000     value=0       flags=0       cc=0       special=0 split=0/0 digest=e8096cd216b40075
+arch   fprem      cases=16000     value=0       flags=0       cc=0       special=0 split=0/0 digest=5345e8e6e7a77af5
+arch   fprem/un   cases=16000     value=0       flags=0       cc=0       special=0 split=0/0 digest=1f8980718ae5f9dd
+arch   fprem1     cases=16000     value=0       flags=0       cc=0       special=0 split=0/0 digest=937862aeafcbb185
+arch   fprem1/un  cases=16000     value=0       flags=0       cc=0       special=0 split=0/0 digest=ab7f8d3eebca071d
+vendor fsin       cases=16000     value=0       flags=0       cc=0       special=0 split=0/0 digest=a07b39dcf2da3a5a
+vendor fsin/un    cases=16000     value=0       flags=0       cc=0       special=0 split=0/0 digest=44f5ba0d1323563a
+vendor fcos       cases=16000     value=0       flags=0       cc=0       special=0 split=0/0 digest=51a0fa3c6e4d3894
+vendor fcos/un    cases=16000     value=0       flags=0       cc=0       special=0 split=0/0 digest=51a0fa3c6e4d3894
+vendor fsincos    cases=16000     value=0       flags=0       cc=0       special=0 split=0/0 digest=b82268c9f06d9628
+vendor fsincos/un cases=16000     value=0       flags=0       cc=0       special=0 split=0/0 digest=3b3a404f03e21540
+vendor fptan      cases=16000     value=0       flags=0       cc=0       special=0 split=0/0 digest=4268fc5c486dc163
+vendor fptan/un   cases=16000     value=0       flags=0       cc=0       special=0 split=0/0 digest=f309b57fbc396aa3
+vendor f2xm1      cases=16000     value=0       flags=0       cc=0       special=0 split=0/0 digest=4b8da0b9c4d8f9bb
+vendor f2xm1/un   cases=16000     value=0       flags=0       cc=0       special=0 split=0/0 digest=ede7029ad7b02291
+vendor fyl2x      cases=16000     value=0       flags=0       cc=0       special=0 split=0/0 digest=605e6730f3a73182
+vendor fyl2x/un   cases=16000     value=0       flags=0       cc=0       special=0 split=0/0 digest=5af5adbcb6d20eef
+vendor fyl2xp1    cases=16000     value=0       flags=0       cc=0       special=0 split=0/0 digest=3024453bace3c108
+vendor fyl2xp1/un cases=16000     value=0       flags=0       cc=0       special=0 split=0/0 digest=d73d2e0be485f0fb
+vendor fpatan     cases=16000     value=0       flags=0       cc=0       special=0 split=0/0 digest=6f93837acaa93919
+vendor fpatan/un  cases=16000     value=0       flags=0       cc=0       special=0 split=0/0 digest=a7362f457a07babf
+arch    fbstp    cases=16000     mismatches=0
+arch    fbld     cases=16000     mismatches=0
+arch    fxam     cases=4000      mismatches=0
+arch    fabs     cases=4000      mismatches=0
+arch    fchs     cases=4000      mismatches=0
+arch    fcom     cases=4000      mismatches=0
+arch    fucom    cases=4000      mismatches=0
+arch    ftst     cases=4000      mismatches=0
+arch    frndint  cases=4000      mismatches=0
+arch    fld1     rounding controls=4 mismatches=0
+arch    fldl2t   rounding controls=4 mismatches=0
+arch    fldl2e   rounding controls=4 mismatches=0
+arch    fldpi    rounding controls=4 mismatches=0
+arch    fldlg2   rounding controls=4 mismatches=0
+arch    fldln2   rounding controls=4 mismatches=0
+arch    fldz     rounding controls=4 mismatches=0
+arch    fadd pc=24       cases=16000     value=0       flags=0       c1=0       de=0     digest=3b5474a448f2da35
+arch    fadd pc=24/un    cases=16000     value=0       flags=0       c1=0       de=0     digest=ab5691c53c042f39
+arch    fadd pc=53       cases=16000     value=0       flags=0       c1=0       de=0     digest=8922177f711ff4b4
+arch    fadd pc=53/un    cases=16000     value=0       flags=0       c1=0       de=0     digest=9c3b2eed1eb0b584
+arch    fadd pc=64       cases=16000     value=0       flags=0       c1=0       de=0     digest=68fa5a4925bb7f36
+arch    fadd pc=64/un    cases=16000     value=0       flags=0       c1=0       de=0     digest=3c78cfbbf7c3e2c9
+arch    fsub pc=24       cases=16000     value=0       flags=0       c1=0       de=0     digest=2f06d2c1659bef57
+arch    fsub pc=24/un    cases=16000     value=0       flags=0       c1=0       de=0     digest=8f16812f963755f1
+arch    fsub pc=53       cases=16000     value=0       flags=0       c1=0       de=0     digest=317bb160a2ccebc2
+arch    fsub pc=53/un    cases=16000     value=0       flags=0       c1=0       de=0     digest=00515cc635f0b08a
+arch    fsub pc=64       cases=16000     value=0       flags=0       c1=0       de=0     digest=65230bcb379e6ff1
+arch    fsub pc=64/un    cases=16000     value=0       flags=0       c1=0       de=0     digest=5e54c43cb1e356e9
+arch    fsubr pc=24      cases=16000     value=0       flags=0       c1=0       de=0     digest=b4a596236831d193
+arch    fsubr pc=24/un   cases=16000     value=0       flags=0       c1=0       de=0     digest=6bf865df8969cf4e
+arch    fsubr pc=53      cases=16000     value=0       flags=0       c1=0       de=0     digest=66f63615816d83cb
+arch    fsubr pc=53/un   cases=16000     value=0       flags=0       c1=0       de=0     digest=f955eae7e72b93a8
+arch    fsubr pc=64      cases=16000     value=0       flags=0       c1=0       de=0     digest=bf0a20eca5a88c00
+arch    fsubr pc=64/un   cases=16000     value=0       flags=0       c1=0       de=0     digest=04c487b8d7bcfb38
+arch    fmul pc=24       cases=16000     value=0       flags=0       c1=0       de=0     digest=db5a730420848752
+arch    fmul pc=24/un    cases=16000     value=0       flags=0       c1=0       de=0     digest=1abadcd2aae94efc
+arch    fmul pc=53       cases=16000     value=0       flags=0       c1=0       de=0     digest=3f41ef6c3dd0889f
+arch    fmul pc=53/un    cases=16000     value=0       flags=0       c1=0       de=0     digest=24a2f40c00e4d69e
+arch    fmul pc=64       cases=16000     value=0       flags=0       c1=0       de=0     digest=ea36744984c3646a
+arch    fmul pc=64/un    cases=16000     value=0       flags=0       c1=0       de=0     digest=8503c7264784f0c6
+arch    fdiv pc=24       cases=16000     value=0       flags=0       c1=0       de=0     digest=7fc53ea0dfb61c56
+arch    fdiv pc=24/un    cases=16000     value=0       flags=0       c1=0       de=0     digest=d77924e742be8d4d
+arch    fdiv pc=53       cases=16000     value=0       flags=0       c1=0       de=0     digest=93c9483a88953dbb
+arch    fdiv pc=53/un    cases=16000     value=0       flags=0       c1=0       de=0     digest=f7db6fd90533d708
+arch    fdiv pc=64       cases=16000     value=0       flags=0       c1=0       de=0     digest=a019bd46a078d3b5
+arch    fdiv pc=64/un    cases=16000     value=0       flags=0       c1=0       de=0     digest=6405f2da59a1b271
+arch    fdivr pc=24      cases=16000     value=0       flags=0       c1=0       de=0     digest=1f8e673339f3bcbb
+arch    fdivr pc=24/un   cases=16000     value=0       flags=0       c1=0       de=0     digest=632bec6d06ff090e
+arch    fdivr pc=53      cases=16000     value=0       flags=0       c1=0       de=0     digest=51e313933ffbb105
+arch    fdivr pc=53/un   cases=16000     value=0       flags=0       c1=0       de=0     digest=43f3c851f6a549c7
+arch    fdivr pc=64      cases=16000     value=0       flags=0       c1=0       de=0     digest=df125bf861490ea8
+arch    fdivr pc=64/un   cases=16000     value=0       flags=0       c1=0       de=0     digest=20a8fe2d962de061
+arch    fsqrt pc=24      cases=16000     value=0       flags=0       c1=0       de=0     digest=051d3ef23acabf85
+arch    fsqrt pc=24/un   cases=16000     value=0       flags=0       c1=0       de=0     digest=051d3ef23acabf85
+arch    fsqrt pc=53      cases=16000     value=0       flags=0       c1=0       de=0     digest=1305e622355b6519
+arch    fsqrt pc=53/un   cases=16000     value=0       flags=0       c1=0       de=0     digest=1305e622355b6519
+arch    fsqrt pc=64      cases=16000     value=0       flags=0       c1=0       de=0     digest=38654d59b5dbaa60
+arch    fsqrt pc=64/un   cases=16000     value=0       flags=0       c1=0       de=0     digest=38654d59b5dbaa60
+arch    fist16    cases=16000     mismatches=0     digest=7e2be1fbdae39bd2
+arch    fist32    cases=16000     mismatches=0     digest=759a4093d5c98d01
+arch    fist64    cases=16000     mismatches=0     digest=0c94fcf3cd140d32
+arch    fisttp16  cases=16000     mismatches=0     digest=28c8121dfc1777a5
+arch    fisttp32  cases=16000     mismatches=0     digest=659dd166ad463c65
+arch    fisttp64  cases=16000     mismatches=0     digest=2bf9c7740af24fad
+arch    fild16    cases=4000      mismatches=0     digest=8a73bed264bb4f68
+arch    fild32    cases=4000      mismatches=0     digest=358a1371e6dfa7e5
+arch    fild64    cases=4000      mismatches=0     digest=ca71039808c2a8b3
+arch    fld32     cases=4000      mismatches=0     digest=5f41ad3565e1a47e
+arch    fld64     cases=4000      mismatches=0     digest=4e821f26791d355e
+arch    fst32     cases=16000     mismatches=0     digest=3e2078bab1c99f92
+arch    fst64     cases=16000     mismatches=0     digest=ea998bd8287b88ac
+arch    fcomi     cases=4000      mismatches=0     digest=77fca747c54ae93a
+arch    fucomi    cases=4000      mismatches=0     digest=15660ce5b05bae48
+harness_exit=0
+FSCALE by +0 with OE and UE unmasked (ST(0) and the status word)
+  denormal         0000:0000000000000001 -> 0000:0000000000000001 sw=0002
+  pseudo-denormal  0000:8000000000000000 -> 0001:8000000000000000 sw=0002
+  unnormal         3fff:0000000000000001 -> ffff:c000000000000000 sw=0001
+  normal           3fff:8000000000000000 -> 3fff:8000000000000000 sw=0000
+  sNaN             7fff:a000000000000000 -> 7fff:e000000000000000 sw=0001
+constants by rounding control (nearest, down, up, zero)
