@@ -440,6 +440,14 @@ fn examine_classifies_every_encoding_as_fxam_does() {
         (
             Extended {
                 sign_exponent: 0x3FFF,
+                significand: 0,
+            },
+            Unsupported,
+            0b000,
+        ),
+        (
+            Extended {
+                sign_exponent: 0x3FFF,
                 significand: 1,
             },
             Unsupported,
@@ -547,6 +555,20 @@ fn abs_and_negate_keep_nan_payloads_without_exceptions() {
         Extended::zero(true)
     );
     assert_eq!(extended::abs(Extended::zero(true)), Extended::zero(false));
+    // A positive operand stays positive, so abs differs from negate.
+    let positive = Extended {
+        sign_exponent: 0x7FFF,
+        ..nan
+    };
+    assert_eq!(extended::abs(positive), positive);
+    assert_eq!(extended::abs(Extended::zero(false)), Extended::zero(false));
+    assert_eq!(
+        extended::negate(positive),
+        Extended {
+            sign_exponent: 0xFFFF,
+            ..nan
+        }
+    );
 }
 
 // The constant loads were read from a host x87 under each rounding control.
@@ -694,10 +716,20 @@ fn scale_by_a_zero_count_returns_the_operand_without_exceptions() {
 }
 
 // Expected values written out, so a defect in the 64-bit conversion cannot pass
-// through the narrowing oracle: 32767.5 rounds up to an overflow only when a
-// direction takes it past 32767.
+// through the narrowing oracle: 32767.5 and 32767.75 both round to 32768 under
+// nearest, which overflows, and to 32767 under down and toward zero.
 #[test]
 fn to_i16_boundaries_have_written_out_results() {
+    let tie = Extended {
+        sign_exponent: 0x400D,
+        significand: 0xFFFF_0000_0000_0000,
+    };
+    let tie_nearest = extended::to_i16(tie, Rounding::Nearest);
+    assert_eq!(
+        (tie_nearest.value, tie_nearest.exceptions),
+        (i16::MIN, Exceptions::IE)
+    );
+    assert_eq!(extended::to_i16(tie, Rounding::Down).value, 32767);
     let half_up = Extended {
         sign_exponent: 0x400D,
         significand: 0xFFFF_8000_0000_0000,
