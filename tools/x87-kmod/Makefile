@@ -1,8 +1,9 @@
 obj-m := x87_probe.o
+LLVM ?= 1
 KDIR ?= /lib/modules/$(shell uname -r)/build
 
 all:
-	$(MAKE) LLVM=1 -C $(KDIR) M=$(CURDIR) modules
+	$(MAKE) LLVM=$(LLVM) -C $(KDIR) M=$(CURDIR) modules
 
 clean:
-	$(MAKE) LLVM=1 -C $(KDIR) M=$(CURDIR) clean
+	$(MAKE) LLVM=$(LLVM) -C $(KDIR) M=$(CURDIR) clean

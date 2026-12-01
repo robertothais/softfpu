@@ -16,9 +16,9 @@ The module returns `-EPERM` unless it loads with `arm=1`. The unset and `arm=0` 
 
 ## Running it
 
-`run-in-guest.sh` builds the module against the running kernel's headers and boots that kernel in a throwaway KVM guest (needs `make`, a C compiler with the kernel's toolchain, `cpio`, `zstd`, `qemu-system-x86_64` and `/dev/kvm`). Load it on bare metal only with an arming decision of your own.
+`run-in-guest.sh` builds the module against the running kernel's headers and boots that kernel in a throwaway KVM guest. It needs `make`, the compiler the kernel was built with (the Makefile passes `LLVM=1`; run `make LLVM=` for a GCC-built kernel), a static C library for the guest's `init`, `cpio`, `zstd`, `qemu-system-x86_64` and `/dev/kvm`. `X87_KMOD_KERNEL` names another kernel image. Load the module on bare metal only with an arming decision of your own.
 
-## Measured on one guest (Linux 7.3.5, AMD Zen 3 host CPU, KVM)
+## Measured on one guest (`guest-log-linux-7.3.5.txt`; Linux 7.3.5, AMD Zen 3 host CPU, KVM)
 
 | Field | Value |
 |---|---|

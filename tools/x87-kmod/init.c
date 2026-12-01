@@ -8,10 +8,19 @@
 #include <errno.h>
 static void load(const char *params) {
   int fd = open("/x87_probe.ko", O_RDONLY);
+  if (fd < 0) {
+    printf("init: open failed errno=%d\n", errno);
+    return;
+  }
   long rc = syscall(SYS_finit_module, fd, params, 0);
-  printf("init: finit_module(\"%s\") rc=%ld errno=%d\n", params, rc, rc ? errno : 0);
+  int err = errno;
+  close(fd);
+  printf("init: finit_module(\"%s\") rc=%ld errno=%d\n", params, rc, rc ? err : 0);
   fflush(stdout);
-  if (rc == 0) syscall(SYS_delete_module, "x87_probe", 0);
+  if (rc == 0) {
+    long rm = syscall(SYS_delete_module, "x87_probe", 0);
+    printf("init: delete_module rc=%ld\n", rm);
+  }
 }
 int main(void) {
   load("");

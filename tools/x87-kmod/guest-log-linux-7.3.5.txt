@@ -1,0 +1,13 @@
+x87_probe: loading out-of-tree module taints kernel.
+x87_probe: module verification failed: signature and/or required key missing - tainting kernel
+x87_probe: refused, load with arm=1
+init: finit_module("") rc=-1 errno=1
+init: finit_module("arm=0") rc=-1 errno=1[    0.428592] x87_probe: refused, load with arm=1
+init: finit_module("arm=1") rc=0 errno=0
+x87_probe: CR0=0x80050033 MP=1 EM=0 TS=0 NE=1 WP=1
+x87_probe: CR4=0xf50ef0 OSFXSR=1 OSXMMEXCPT=1 OSXSAVE=1
+x87_probe: XCR0=0x207
+x87_probe: CPUID.D.0 supported_xcr0=0x207 xsave_size_enabled=2440 xsave_size_max=2440
+x87_probe: CPUID.D.1 eax=0xf (XSAVEOPT=1 XSAVEC=1 XSAVES=1) size_enabled=880
+x87_probe: in-kernel FCW=0x037f FSW=0x0000 MXCSR=0x1f80
+x87_probe: done
