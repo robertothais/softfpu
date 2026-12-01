@@ -476,3 +476,107 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod operand_tests {
+    use super::*;
+
+    const DEFAULT_NAN: Extended = Extended {
+        sign_exponent: 0xFFFF,
+        significand: 0xC000_0000_0000_0000,
+    };
+
+    fn x(negative: bool, biased: u16, significand: u64) -> Extended {
+        Extended {
+            sign_exponent: u16::from(negative) << 15 | biased,
+            significand,
+        }
+    }
+
+    fn finished(c: Computed<Extended>) -> (Extended, Exceptions) {
+        match c {
+            Computed::Finished(v, f) => (v, f),
+            Computed::Unfinished(_) => panic!("expected a finished result"),
+        }
+    }
+
+    // The unmasked response to a tiny result: UE with the exponent raised by
+    // 24,576, plus PE. The vector was read from an Intel Xeon with UE unmasked
+    // and matches there; an AMD core returns the same bits for this operand.
+    #[test]
+    fn exp2m1_of_a_denormal_adjusts_the_exponent_when_ue_is_unmasked() {
+        let tiny = Extended {
+            sign_exponent: 0,
+            significand: 0x0482_8918_9B4F_7829,
+        };
+        let Computed::Unfinished(u) = exp2m1(tiny) else {
+            panic!("unfinished")
+        };
+        let r = round_unmasked(u, Rounding::Nearest);
+        assert_eq!(r.value, x(false, 0x5FFB, 0xC810_D5CA_1334_7221));
+        assert_eq!(r.exceptions, Exceptions::UE | Exceptions::PE);
+        assert!(r.rounded_up);
+        // The masked response keeps the denormal range and raises UE as well, because
+        // the delivered exponent field is zero.
+        let masked = round(u, Rounding::Nearest);
+        assert_eq!(masked.value.exponent(), 0);
+        assert!(masked.exceptions.contains(Exceptions::UE | Exceptions::PE));
+    }
+
+    // Documented operand handling, for every vendor: an infinity is invalid for the
+    // trigonometric functions, a negative argument is invalid for the logarithm,
+    // and zero arguments give the signed infinities and constants.
+    #[test]
+    fn special_operands_follow_the_architecture() {
+        let inf = Extended::infinity(false);
+        let (nan, ie) = (DEFAULT_NAN, Exceptions::IE);
+        let invalid = |c: Option<Computed<Extended>>| finished(c.expect("in range"));
+        assert_eq!(invalid(sin(inf)), (nan, ie));
+        assert_eq!(invalid(cos(Extended::infinity(true))), (nan, ie));
+        assert_eq!(invalid(tan(inf)), (nan, ie));
+        assert_eq!(
+            sin_cos(inf).map(|(s, c)| (finished(s), finished(c))),
+            Some(((nan, ie), (nan, ie)))
+        );
+        // A signed zero passes through sine and tangent; cosine of zero is one.
+        assert_eq!(
+            invalid(sin(Extended::zero(true))),
+            (Extended::zero(true), Exceptions::NONE)
+        );
+        assert_eq!(
+            invalid(tan(Extended::zero(false))),
+            (Extended::zero(false), Exceptions::NONE)
+        );
+        assert_eq!(invalid(cos(Extended::zero(true))), (ONE, Exceptions::NONE));
+        // Outside the reduction range the functions return None.
+        assert!(sin(x(false, 0x3FFF + 63, 1 << 63)).is_none());
+        assert!(cos(x(true, 0x3FFF + 64, 1 << 63)).is_none());
+        // F2XM1 at both infinities.
+        assert_eq!(finished(exp2m1(inf)), (inf, Exceptions::NONE));
+        assert_eq!(
+            finished(exp2m1(Extended::infinity(true))),
+            (negated(ONE), Exceptions::NONE)
+        );
+        // FYL2X: a negative argument is invalid, zero gives minus infinity with ZE.
+        let one = ONE;
+        assert_eq!(finished(y_log2(x(true, 0x3FFF, 1 << 63), one)), (nan, ie));
+        assert_eq!(
+            finished(y_log2(Extended::zero(false), one)),
+            (Extended::infinity(true), Exceptions::ZE)
+        );
+        assert_eq!(
+            finished(y_log2(Extended::zero(false), Extended::zero(false))),
+            (nan, ie)
+        );
+        // FPATAN at the signed zeros returns the exact quadrant constants.
+        assert_eq!(
+            finished(atan2(Extended::zero(false), Extended::zero(false))),
+            (Extended::zero(false), Exceptions::NONE)
+        );
+        // pi comes back unfinished and settles inexact in the caller's rounding mode.
+        let pi = atan2(Extended::zero(false), Extended::zero(true))
+            .settle(|u| round(u, Rounding::Nearest));
+        assert_eq!(pi.value, x(false, 0x4000, 0xC90F_DAA2_2168_C235));
+        assert_eq!(pi.exceptions, Exceptions::PE);
+    }
+}
