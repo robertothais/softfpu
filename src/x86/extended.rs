@@ -446,3 +446,154 @@ fn adjusted(
         }
     }
 }
+
+/// The class that FXAM reports for a register that holds a value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Class {
+    /// An unnormal, a pseudo-zero, a pseudo-infinity or a pseudo-NaN: any
+    /// encoding with a clear integer bit and a nonzero exponent field. FXAM
+    /// reports the class and raises no exception. Arithmetic on such an operand
+    /// raises invalid operation, which the instruction caller applies.
+    Unsupported,
+    /// An infinity-exponent encoding with a set integer bit and a nonzero
+    /// fraction, signalling or quiet.
+    Nan,
+    /// A normal number.
+    Normal,
+    /// A true infinity.
+    Infinity,
+    /// A signed zero.
+    Zero,
+    /// A denormal or a pseudo-denormal.
+    Denormal,
+}
+
+impl Class {
+    /// Returns the FXAM condition codes as bits: C3 is bit 2, C2 is bit 1 and C0
+    /// is bit 0. C1 holds the sign, and the caller sets it from
+    /// [`Extended::negative`]. An empty register reports C3 and C0 and has no
+    /// class here, because only the caller sees the tag word.
+    #[inline]
+    pub fn codes(self) -> u8 {
+        match self {
+            Class::Unsupported => 0b000,
+            Class::Nan => 0b001,
+            Class::Normal => 0b010,
+            Class::Infinity => 0b011,
+            Class::Zero => 0b100,
+            Class::Denormal => 0b110,
+        }
+    }
+}
+
+/// Classifies an encoding as FXAM does, including the noncanonical encodings.
+#[inline]
+pub fn classify(a: Extended) -> Class {
+    let integer = a.significand >> 63 != 0;
+    match (a.exponent(), integer) {
+        (0, _) if a.significand == 0 => Class::Zero,
+        (0, _) => Class::Denormal,
+        (_, false) => Class::Unsupported,
+        (e, true) if e == i32::from(Extended::EXPONENT_MASK) => {
+            if a.significand << 1 == 0 {
+                Class::Infinity
+            } else {
+                Class::Nan
+            }
+        }
+        _ => Class::Normal,
+    }
+}
+
+/// Returns the condition codes that FCOM, FUCOM and FTST set for a relation: C3
+/// is bit 2, C2 is bit 1 and C0 is bit 0.
+#[inline]
+pub fn relation_codes(relation: Relation) -> u8 {
+    match relation {
+        Relation::Greater => 0b000,
+        Relation::Less => 0b001,
+        Relation::Equal => 0b100,
+        Relation::Unordered => 0b111,
+    }
+}
+
+/// Clears the sign, as FABS does. The instruction raises no exception for a NaN
+/// and keeps its payload.
+#[inline]
+pub fn abs(a: Extended) -> Extended {
+    Extended {
+        sign_exponent: a.sign_exponent & 0x7FFF,
+        ..a
+    }
+}
+
+/// Flips the sign, as FCHS does. The instruction raises no exception for a NaN
+/// and keeps its payload.
+#[inline]
+pub fn negate(a: Extended) -> Extended {
+    Extended {
+        sign_exponent: a.sign_exponent ^ 0x8000,
+        ..a
+    }
+}
+
+/// The constants that FLD1, FLDL2T, FLDL2E, FLDPI, FLDLG2, FLDLN2 and FLDZ load.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Constant {
+    /// 1 (FLD1).
+    One,
+    /// log2(10) (FLDL2T).
+    Log2Ten,
+    /// log2(e) (FLDL2E).
+    Log2E,
+    /// π (FLDPI).
+    Pi,
+    /// log10(2) (FLDLG2).
+    Log10Two,
+    /// ln(2) (FLDLN2).
+    LnTwo,
+    /// +0 (FLDZ).
+    Zero,
+}
+
+/// Returns a constant rounded in the given direction. The transcendental
+/// constants are irrational, so the load is inexact, yet it raises no exception.
+/// A host x87 rounds toward zero and downward to the truncated significand and
+/// upward to the next one. Round-to-nearest picks the closer of the two:
+/// log2(10) rounds down and the other four round up.
+///
+/// The truncated significands and the nearest-direction choices were read from
+/// a host x87 for each of the four rounding controls.
+#[inline]
+pub fn constant(which: Constant, rounding: Rounding) -> Extended {
+    // The biased exponent, the truncated significand, and whether the nearest
+    // value is the larger neighbor. The exact constants return before this match.
+    let (exponent, down, nearest_up): (u16, u64, bool) = match which {
+        Constant::One => {
+            return Extended {
+                sign_exponent: 0x3FFF,
+                significand: 1 << 63,
+            };
+        }
+        Constant::Zero => {
+            return Extended {
+                sign_exponent: 0,
+                significand: 0,
+            };
+        }
+        Constant::Log2Ten => (0x4000, 0xD49A_784B_CD1B_8AFE, false),
+        Constant::Log2E => (0x3FFF, 0xB8AA_3B29_5C17_F0BB, true),
+        Constant::Pi => (0x4000, 0xC90F_DAA2_2168_C234, true),
+        Constant::Log10Two => (0x3FFD, 0x9A20_9A84_FBCF_F798, true),
+        Constant::LnTwo => (0x3FFE, 0xB172_17F7_D1CF_79AB, true),
+    };
+    let up = match rounding {
+        Rounding::Up => true,
+        Rounding::Down | Rounding::TowardZero => false,
+        Rounding::Nearest => nearest_up,
+    };
+    Extended {
+        sign_exponent: exponent,
+        significand: down + u64::from(up),
+    }
+}

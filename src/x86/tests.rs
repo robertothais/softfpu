@@ -406,3 +406,341 @@ fn packed_decimal_stores_round_and_reject() {
         assert_eq!(extended::to_bcd(value, Rounding::Nearest), indefinite);
     }
 }
+
+// The classes and condition codes below were read from a host x87 with FXAM.
+#[test]
+fn examine_classifies_every_encoding_as_fxam_does() {
+    use extended::Class::{Denormal, Infinity, Nan, Normal, Unsupported, Zero};
+    let cases = [
+        (Extended::zero(false), Zero, 0b100),
+        (
+            Extended {
+                sign_exponent: 0,
+                significand: 1,
+            },
+            Denormal,
+            0b110,
+        ),
+        (
+            Extended {
+                sign_exponent: 0,
+                significand: 1 << 63,
+            },
+            Denormal,
+            0b110,
+        ),
+        (
+            Extended {
+                sign_exponent: 0x3FFF,
+                significand: 1 << 63,
+            },
+            Normal,
+            0b010,
+        ),
+        (
+            Extended {
+                sign_exponent: 0x3FFF,
+                significand: 1,
+            },
+            Unsupported,
+            0b000,
+        ),
+        (
+            Extended {
+                sign_exponent: 0x0001,
+                significand: 1,
+            },
+            Unsupported,
+            0b000,
+        ),
+        (
+            Extended {
+                sign_exponent: 0x7FFF,
+                significand: 1 << 63,
+            },
+            Infinity,
+            0b011,
+        ),
+        (
+            Extended {
+                sign_exponent: 0x7FFF,
+                significand: 0,
+            },
+            Unsupported,
+            0b000,
+        ),
+        (
+            Extended {
+                sign_exponent: 0x7FFF,
+                significand: 0xC000_0000_0000_0000,
+            },
+            Nan,
+            0b001,
+        ),
+        (
+            Extended {
+                sign_exponent: 0x7FFF,
+                significand: 0xA000_0000_0000_0000,
+            },
+            Nan,
+            0b001,
+        ),
+        (
+            Extended {
+                sign_exponent: 0x7FFF,
+                significand: 0x4000_0000_0000_0000,
+            },
+            Unsupported,
+            0b000,
+        ),
+        (
+            Extended {
+                sign_exponent: 0x7FFF,
+                significand: 1,
+            },
+            Unsupported,
+            0b000,
+        ),
+    ];
+    for (value, class, codes) in cases {
+        for negative in [false, true] {
+            let value = Extended {
+                sign_exponent: value.sign_exponent | u16::from(negative) << 15,
+                ..value
+            };
+            assert_eq!(extended::classify(value), class, "{value:?}");
+            assert_eq!(class.codes(), codes, "{value:?}");
+        }
+    }
+}
+
+#[test]
+fn comparison_codes_follow_fcom() {
+    use crate::Relation::{Equal, Greater, Less, Unordered};
+    let codes = [Greater, Less, Equal, Unordered].map(extended::relation_codes);
+    assert_eq!(codes, [0b000, 0b001, 0b100, 0b111]);
+}
+
+#[test]
+fn abs_and_negate_keep_nan_payloads_without_exceptions() {
+    let nan = Extended {
+        sign_exponent: 0xFFFF,
+        significand: 0xA123_4567_89AB_CDEF,
+    };
+    assert_eq!(
+        extended::abs(nan),
+        Extended {
+            sign_exponent: 0x7FFF,
+            ..nan
+        }
+    );
+    assert_eq!(
+        extended::negate(nan),
+        Extended {
+            sign_exponent: 0x7FFF,
+            ..nan
+        }
+    );
+    assert_eq!(extended::negate(extended::negate(nan)), nan);
+    assert_eq!(
+        extended::negate(Extended::zero(false)),
+        Extended::zero(true)
+    );
+    assert_eq!(extended::abs(Extended::zero(true)), Extended::zero(false));
+}
+
+// The constant loads were read from a host x87 under each rounding control.
+#[test]
+fn constants_round_with_the_control_word_as_the_host_does() {
+    use extended::Constant::{LnTwo, Log2E, Log2Ten, Log10Two, One, Pi, Zero};
+    // Nearest, down, up, toward zero.
+    let table = [
+        (One, [(0x3FFF, 1u64 << 63); 4]),
+        (Zero, [(0, 0); 4]),
+        (
+            Log2Ten,
+            [
+                (0x4000, 0xD49A_784B_CD1B_8AFE),
+                (0x4000, 0xD49A_784B_CD1B_8AFE),
+                (0x4000, 0xD49A_784B_CD1B_8AFF),
+                (0x4000, 0xD49A_784B_CD1B_8AFE),
+            ],
+        ),
+        (
+            Log2E,
+            [
+                (0x3FFF, 0xB8AA_3B29_5C17_F0BC),
+                (0x3FFF, 0xB8AA_3B29_5C17_F0BB),
+                (0x3FFF, 0xB8AA_3B29_5C17_F0BC),
+                (0x3FFF, 0xB8AA_3B29_5C17_F0BB),
+            ],
+        ),
+        (
+            Pi,
+            [
+                (0x4000, 0xC90F_DAA2_2168_C235),
+                (0x4000, 0xC90F_DAA2_2168_C234),
+                (0x4000, 0xC90F_DAA2_2168_C235),
+                (0x4000, 0xC90F_DAA2_2168_C234),
+            ],
+        ),
+        (
+            Log10Two,
+            [
+                (0x3FFD, 0x9A20_9A84_FBCF_F799),
+                (0x3FFD, 0x9A20_9A84_FBCF_F798),
+                (0x3FFD, 0x9A20_9A84_FBCF_F799),
+                (0x3FFD, 0x9A20_9A84_FBCF_F798),
+            ],
+        ),
+        (
+            LnTwo,
+            [
+                (0x3FFE, 0xB172_17F7_D1CF_79AC),
+                (0x3FFE, 0xB172_17F7_D1CF_79AB),
+                (0x3FFE, 0xB172_17F7_D1CF_79AC),
+                (0x3FFE, 0xB172_17F7_D1CF_79AB),
+            ],
+        ),
+    ];
+    for (constant, expected) in table {
+        for (bits, (sign_exponent, significand)) in (0..4u8).zip(expected) {
+            assert_eq!(
+                extended::constant(constant, rounding_from_bits(bits)),
+                Extended {
+                    sign_exponent,
+                    significand
+                },
+                "{constant:?} rounding control {bits}"
+            );
+        }
+    }
+}
+
+// FIST to a 16-bit integer is the 64-bit conversion narrowed to the destination:
+// a value outside the range gives the 16-bit indefinite with IE alone, and an
+// inexact in-range value keeps the rounding flag.
+#[test]
+fn to_i16_is_the_narrowed_64_bit_conversion() {
+    let mut rng = Rng(0x1616_1616_ABCD_EF01);
+    let boundary = |negative: bool, exponent: u16, significand: u64| Extended {
+        sign_exponent: u16::from(negative) << 15 | exponent,
+        significand,
+    };
+    let mut values = vec![
+        Extended::from_i64(32767),
+        Extended::from_i64(32768),
+        Extended::from_i64(-32768),
+        Extended::from_i64(-32769),
+        boundary(false, 0x400D, 0xFFFF_0000_0000_0000),
+        boundary(false, 0x400D, 0xFFFF_8000_0000_0000),
+        boundary(true, 0x400D, 0xFFFF_8000_0000_0000),
+        boundary(true, 0x400E, 0x8000_0000_0000_0000),
+        boundary(true, 0x400E, 0x8000_8000_0000_0000),
+        Extended::infinity(false),
+        Extended::infinity(true),
+        extended::DEFAULT_NAN,
+        Extended::zero(true),
+    ];
+    for _ in 0..200_000 {
+        let exponent = 0x3FF0 + (rng.next() % 40) as u16;
+        values.push(boundary(
+            rng.next() & 1 == 1,
+            exponent,
+            rng.next() | 1 << 63,
+        ));
+    }
+    for value in values {
+        for rounding in ROUNDINGS {
+            let narrow = extended::to_i16(value, rounding);
+            let wide = extended::to_i64(value, rounding);
+            match i16::try_from(wide.value) {
+                Ok(v) if !wide.exceptions.contains(Exceptions::IE) => {
+                    assert_eq!(narrow.value, v, "{value:?} {rounding:?}");
+                    assert_eq!(narrow.exceptions, wide.exceptions, "{value:?} {rounding:?}");
+                    assert_eq!(narrow.rounded_up, wide.rounded_up, "{value:?} {rounding:?}");
+                }
+                _ => {
+                    assert_eq!(narrow.value, i16::MIN, "{value:?} {rounding:?}");
+                    assert_eq!(narrow.exceptions, Exceptions::IE, "{value:?} {rounding:?}");
+                    assert!(!narrow.rounded_up, "{value:?} {rounding:?}");
+                }
+            }
+        }
+    }
+}
+
+// Read from an Intel Xeon and from an AMD host with UE unmasked: a zero count
+// returns a denormal operand unchanged on Intel, and AMD raises UE.
+#[test]
+fn scale_by_a_zero_count_returns_the_operand_without_exceptions() {
+    let denormal = Extended {
+        sign_exponent: 0x8000,
+        significand: 0x413E_A763_4D79_1317,
+    };
+    for zero in [Extended::zero(false), Extended::zero(true)] {
+        assert_eq!(
+            extended::scale(denormal, zero),
+            Computed::Finished(denormal, Exceptions::NONE)
+        );
+    }
+    // A fractional count truncates to zero but still goes through rounding, so an
+    // unmasked UE sees the tiny result.
+    let half = x(false, -1, 1 << 63);
+    assert!(matches!(
+        extended::scale(denormal, half),
+        Computed::Unfinished(_)
+    ));
+}
+
+// Expected values written out, so a defect in the 64-bit conversion cannot pass
+// through the narrowing oracle: 32767.5 rounds up to an overflow only when a
+// direction takes it past 32767.
+#[test]
+fn to_i16_boundaries_have_written_out_results() {
+    let half_up = Extended {
+        sign_exponent: 0x400D,
+        significand: 0xFFFF_8000_0000_0000,
+    };
+    let near = extended::to_i16(half_up, Rounding::Nearest);
+    assert_eq!(
+        (near.value, near.exceptions, near.rounded_up),
+        (i16::MIN, Exceptions::IE, false)
+    );
+    let down = extended::to_i16(half_up, Rounding::Down);
+    assert_eq!(
+        (down.value, down.exceptions, down.rounded_up),
+        (32767, Exceptions::PE, false)
+    );
+    let toward_zero = extended::to_i16(half_up, Rounding::TowardZero);
+    assert_eq!(toward_zero.value, 32767);
+    let minus_half = Extended {
+        sign_exponent: 0xC00E,
+        significand: 0x8000_8000_0000_0000,
+    };
+    // -32768.5 ties to the even -32768, which fits, and rounds down to -32769,
+    // which does not.
+    let tie = extended::to_i16(minus_half, Rounding::Nearest);
+    assert_eq!(
+        (tie.value, tie.exceptions, tie.rounded_up),
+        (i16::MIN, Exceptions::PE, false)
+    );
+    let below = extended::to_i16(minus_half, Rounding::Down);
+    assert_eq!(
+        (below.value, below.exceptions, below.rounded_up),
+        (i16::MIN, Exceptions::IE, false)
+    );
+    let exact = extended::to_i16(Extended::from_i64(-32768), Rounding::Nearest);
+    assert_eq!(
+        (exact.value, exact.exceptions, exact.rounded_up),
+        (i16::MIN, Exceptions::NONE, false)
+    );
+    for special in [
+        Extended::infinity(false),
+        Extended::infinity(true),
+        extended::DEFAULT_NAN,
+    ] {
+        let r = extended::to_i16(special, Rounding::Nearest);
+        assert_eq!((r.value, r.exceptions), (i16::MIN, Exceptions::IE));
+    }
+}
