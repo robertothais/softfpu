@@ -83,4 +83,4 @@ signed zero and raises inexact.
 
 SSE uses the unbounded-exponent result to determine overflow, underflow and
 inexact. An exact tiny result can therefore report unmasked underflow. The
-function returns the exception bits to the instruction caller.
+function returns the flags to the instruction caller.

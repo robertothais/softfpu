@@ -16,16 +16,35 @@ pub struct Double(pub u64);
 
 /// An x87 extended bit pattern with an explicit integer bit. Equality compares
 /// all 80 bits. The byte conversions preserve every encoding. Arithmetic takes
-/// canonical operands. A zero exponent with the integer bit set is a
-/// pseudo-denormal. Normalize it to exponent field one before arithmetic.
-/// An all-ones exponent with the integer bit set denotes infinity (zero
-/// fraction) or NaN. Handle unsupported encodings in the instruction caller.
+/// canonical operands, which [`Extended::canonical`] gives. A zero exponent
+/// with the integer bit set is a pseudo-denormal. An all-ones exponent with
+/// the integer bit set denotes infinity (zero fraction) or NaN.
+/// [`Extended::classify`] identifies the unsupported encodings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Extended {
     /// Sign in bit 15 and biased exponent in bits 0 through 14 (bias 16383).
     pub sign_exponent: u16,
     /// The explicit integer bit at bit 63 and the 63 fraction bits below it.
     pub significand: u64,
+}
+
+/// The class of an x87 extended encoding, from [`Extended::classify`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Category {
+    /// A zero of either sign.
+    Zero,
+    /// A zero exponent with a nonzero significand, including a
+    /// pseudo-denormal, whose integer bit is set.
+    Denormal,
+    /// A nonzero, non-maximal exponent with the integer bit set.
+    Normal,
+    /// An all-ones exponent with only the integer bit set.
+    Infinity,
+    /// An all-ones exponent with the integer bit and a nonzero fraction set.
+    Nan,
+    /// An unnormal, pseudo-NaN or pseudo-infinity: a nonzero exponent with
+    /// the integer bit clear.
+    Unsupported,
 }
 
 macro_rules! binary_methods {
@@ -81,6 +100,18 @@ macro_rules! binary_methods {
         pub fn is_nan(self) -> bool {
             let magnitude = self.0 & (<$word>::MAX >> 1);
             magnitude > $exponent_mask << $fraction_bits
+        }
+
+        /// Returns true for a zero exponent field with a nonzero fraction.
+        #[inline]
+        pub fn is_denormal(self) -> bool {
+            self.exponent() == 0 && self.fraction() != 0
+        }
+
+        /// Encodes zero with the given sign.
+        #[inline]
+        pub fn zero(negative: bool) -> Self {
+            <Self as Format>::zero(negative)
         }
     };
 }
@@ -157,6 +188,42 @@ impl Extended {
             && self.significand == 1 << 63
     }
 
+    /// Returns true for a zero exponent field with a nonzero significand,
+    /// including a pseudo-denormal.
+    #[inline]
+    pub fn is_denormal(self) -> bool {
+        self.sign_exponent & Extended::EXPONENT_MASK == 0 && self.significand != 0
+    }
+
+    /// Returns the class of this encoding.
+    #[inline]
+    pub fn classify(self) -> Category {
+        let integer = self.significand >> 63 != 0;
+        match self.sign_exponent & Extended::EXPONENT_MASK {
+            0 if self.significand == 0 => Category::Zero,
+            0 => Category::Denormal,
+            _ if !integer => Category::Unsupported,
+            Extended::EXPONENT_MASK if self.significand == 1 << 63 => Category::Infinity,
+            Extended::EXPONENT_MASK => Category::Nan,
+            _ => Category::Normal,
+        }
+    }
+
+    /// Returns the canonical encoding of the same value. A pseudo-denormal
+    /// becomes the same significand with exponent field one. Returns `None`
+    /// for an unsupported encoding.
+    #[inline]
+    pub fn canonical(self) -> Option<Extended> {
+        match self.classify() {
+            Category::Unsupported => None,
+            Category::Denormal if self.significand >> 63 != 0 => Some(Extended {
+                sign_exponent: self.sign_exponent | 1,
+                ..self
+            }),
+            _ => Some(self),
+        }
+    }
+
     /// Encodes zero with the given sign.
     #[inline]
     pub fn zero(negative: bool) -> Extended {
@@ -172,8 +239,9 @@ impl Extended {
     /// Returns `None` when the significand is zero. For finite nonzero inputs,
     /// returns the equivalent biased exponent and significand with bit 63 set.
     /// A denormal can have a normalized biased exponent below one.
-    /// [`Unrounded::new`](crate::Unrounded::new) takes an unbiased exponent,
-    /// so subtract the bias of 16,383 before passing this one to it.
+    /// To build an [`Unrounded`](crate::Unrounded) from the result, subtract
+    /// the bias of 16,383 from the exponent and pass the significand as
+    /// `u128::from(significand) << 64`.
     #[inline]
     pub fn normalized(self) -> Option<(i32, u64)> {
         if self.significand == 0 {
@@ -250,8 +318,6 @@ pub(crate) trait Format: Copy {
     fn from_words(low: u64, top: u16) -> Self;
 }
 
-#[cold]
-#[inline(never)]
 fn normalized(significand: u64, exponent: i32) -> Magnitude {
     let shift = significand.leading_zeros();
     Magnitude {
@@ -297,6 +363,7 @@ impl Format for Single {
         }
     }
 
+    // Without the hint, its callers leave it out of line.
     #[inline]
     fn finite(self) -> Option<(bool, Magnitude)> {
         let field = (self.0 >> 23) & 0xFF;
@@ -387,6 +454,7 @@ impl Format for Double {
         }
     }
 
+    // Without the hint, its callers leave it out of line.
     #[inline]
     fn finite(self) -> Option<(bool, Magnitude)> {
         let field = (self.0 >> 52) & 0x7FF;
@@ -486,6 +554,7 @@ impl Format for Extended {
         }
     }
 
+    // Without the hint, its callers leave it out of line.
     #[inline]
     fn finite(self) -> Option<(bool, Magnitude)> {
         let field = i32::from(self.sign_exponent & Extended::EXPONENT_MASK);

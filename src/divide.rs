@@ -26,6 +26,7 @@ impl_divide!(Double, double);
 impl_divide!(Extended, extended);
 
 // Decodes finite operands and delegates special cases to the cold path.
+// Without the hint, its callers leave it out of line.
 #[inline]
 fn divide<T: Format, N: NanPolicy<T>>(
     x: T,
@@ -45,8 +46,6 @@ fn divide<T: Format, N: NanPolicy<T>>(
     slow::<T, N>(x, y).into_computed()
 }
 
-#[cold]
-#[inline(never)]
 fn slow<T: Format, N: NanPolicy<T>>(x: T, y: T) -> Return {
     let (a, b) = (x.decode(), y.decode());
     let negative = a.negative != b.negative;
@@ -60,7 +59,6 @@ fn slow<T: Format, N: NanPolicy<T>>(x: T, y: T) -> Return {
 }
 
 // Computes 66 leading quotient bits and a sticky bit for extended precision.
-#[inline]
 fn extended(dividend: Magnitude, divisor: Magnitude) -> UnroundedMagnitude {
     let (a, d) = (dividend.significand, divisor.significand);
     let c = u32::from(a < d);
@@ -113,7 +111,6 @@ fn extended(dividend: Magnitude, divisor: Magnitude) -> UnroundedMagnitude {
 }
 
 // Computes 55 leading quotient bits and a sticky bit for binary64.
-#[inline]
 fn double(dividend: Magnitude, divisor: Magnitude) -> UnroundedMagnitude {
     let (a, d) = (dividend.significand, divisor.significand);
     let c = u32::from(a < d);
@@ -144,7 +141,6 @@ fn double(dividend: Magnitude, divisor: Magnitude) -> UnroundedMagnitude {
 }
 
 // Computes the binary32 quotient and remainder directly (doc/division.md#binary32).
-#[inline]
 fn single(dividend: Magnitude, divisor: Magnitude) -> UnroundedMagnitude {
     let (a, d) = (dividend.significand, divisor.significand);
     let c = u64::from(a < d);

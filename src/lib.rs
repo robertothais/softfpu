@@ -12,13 +12,12 @@
 //! let quotient = math::divide(one, ten);
 //!
 //! assert_eq!(quotient.value, Double(0.1_f64.to_bits()));
-//! assert_eq!(quotient.exceptions, Flags::INEXACT);
+//! assert_eq!(quotient.flags, Flags::INEXACT);
 //! ```
 //!
 //! The core exposes [`Single`], [`Double`] and [`Extended`]. Operations take a
 //! [`nan::NanPolicy`] type parameter and report [`Flags`]. The [`x86`] facade
-//! selects the x86 NaN policy, detects tininess after rounding and reports
-//! architectural exception bits.
+//! selects the x86 NaN policy and detects tininess after rounding.
 //!
 //! [`Computed::Finished`] carries a value and its flags. [`Computed::Unfinished`]
 //! carries an intermediate that the caller rounds for the destination.
@@ -52,6 +51,6 @@ mod tests;
 
 pub use compare::Relation;
 pub use convert::InvalidConversion;
-pub use format::{Double, Extended, Single};
+pub use format::{Category, Double, Extended, Single};
 pub use result::{Computed, Flags, Rounded};
 pub use round::{Precision, Rounding, Tininess, Unrounded};

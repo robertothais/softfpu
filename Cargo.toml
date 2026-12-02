@@ -1,6 +1,6 @@
 [package]
 name = "softfpu"
-version = "0.2.4"
+version = "0.3.0"
 categories = ["emulators", "mathematics", "no-std::no-alloc"]
 documentation = "https://docs.rs/softfpu"
 edition = "2024"

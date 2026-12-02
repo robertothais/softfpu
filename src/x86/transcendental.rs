@@ -1,14 +1,16 @@
 //! x87 transcendental functions on supported extended encodings. The caller
 //! handles unsupported operands and denormal-operand exceptions. NaNs propagate
-//! under the [`super::X86`] policy. Invalid operations return the default NaN with IE.
+//! under the [`super::X86`] policy. Invalid operations return the default NaN with
+//! invalid.
 //!
 //! Settle an unfinished kernel result with this module's [`round`] or
-//! [`round_unmasked`]. Both use full extended precision and raise PE for every unfinished result.
+//! [`round_unmasked`]. Both use full extended precision and raise inexact for
+//! every unfinished result.
 //! The four trigonometric functions return `None` for finite arguments outside
 //! the hardware reduction range.
 //!
 //! ```
-//! use softfpu::x86::{Exceptions, Extended, Rounding, transcendental};
+//! use softfpu::x86::{Flags, Extended, Rounding, transcendental};
 //!
 //! let cosine = |x| transcendental::cos(x).unwrap()
 //!     .settle(|v| transcendental::round(v, Rounding::Nearest));
@@ -16,8 +18,8 @@
 //! let tiny = cosine(Extended { sign_exponent: 0x3fba, significand: 1 << 63 }); // 2^-69
 //! assert_eq!(zero.value, Extended::from_i64(1));
 //! assert_eq!(tiny.value, zero.value);
-//! assert_eq!(zero.exceptions, Exceptions::NONE);
-//! assert_eq!(tiny.exceptions, Exceptions::PE);
+//! assert_eq!(zero.flags, Flags::NONE);
+//! assert_eq!(tiny.flags, Flags::INEXACT);
 //! ```
 
 mod arctangent;
@@ -30,7 +32,7 @@ mod trigonometric;
 use dyadic::{Dyadic, Jammed};
 
 use super::extended;
-use super::{Computed, Exceptions, Extended, Precision, Rounded, Rounding};
+use super::{Computed, Extended, Flags, Precision, Rounded, Rounding};
 use crate::Unrounded;
 
 type Result = Computed<Extended>;
@@ -41,24 +43,24 @@ const ONE: Extended = Extended {
 };
 
 /// Rounds an unrounded kernel result with the masked response. Every such
-/// result raises PE. A result delivered with a zero exponent field also raises
-/// UE, even when it is exact.
+/// result raises inexact. A result delivered with a zero exponent field also
+/// raises underflow, even when it is exact.
 #[inline]
 pub fn round(value: Unrounded<Extended>, rounding: Rounding) -> Rounded<Extended> {
     let mut rounded = extended::round(value, rounding, Precision::Extended);
-    rounded.exceptions |= Exceptions::PE;
+    rounded.flags |= Flags::INEXACT;
     if rounded.value.sign_exponent & 0x7FFF == 0 {
-        rounded.exceptions |= Exceptions::UE;
+        rounded.flags |= Flags::UNDERFLOW;
     }
     rounded
 }
 
-/// Rounds an unrounded kernel result with the unmasked response to OE or UE.
-/// Every such result raises PE.
+/// Rounds an unrounded kernel result with the unmasked response to overflow or
+/// underflow. Every such result raises inexact.
 #[inline]
 pub fn round_unmasked(value: Unrounded<Extended>, rounding: Rounding) -> Rounded<Extended> {
     let mut rounded = extended::round_unmasked(value, rounding, Precision::Extended);
-    rounded.exceptions |= Exceptions::PE;
+    rounded.flags |= Flags::INEXACT;
     rounded
 }
 
@@ -114,8 +116,8 @@ pub fn tan(x: Extended) -> Option<Result> {
     })
 }
 
-/// Approximates `2^x − 1`. Preserves signed zero. At ±1 the result is exact and raises PE. Negative infinity gives −1 and
-/// positive infinity gives itself. For finite `|x| > 1`, returns `x` with PE.
+/// Approximates `2^x − 1`. Preserves signed zero. At ±1 the result is exact and raises inexact. Negative infinity gives −1 and
+/// positive infinity gives itself. For finite `|x| > 1`, returns `x` with inexact.
 #[inline]
 pub fn exp2m1(x: Extended) -> Result {
     if x.is_nan() {
@@ -130,7 +132,7 @@ pub fn exp2m1(x: Extended) -> Result {
     let exponent = x.exponent();
     let one = exponent == Extended::BIAS && x.significand == 1 << 63;
     if exponent >= Extended::BIAS && !one {
-        return Computed::Finished(x, Exceptions::PE);
+        return Computed::Finished(x, Flags::INEXACT);
     }
     let v = Dyadic::from_extended(x);
     deliver(if one {
@@ -145,7 +147,7 @@ pub fn exp2m1(x: Extended) -> Result {
 
 /// Approximates `y × log2(x)`. Negative nonzero `x` is invalid. So are zero `y`
 /// at zero or infinite `x`, and infinite `y` at `x = 1`. For zero `x` and
-/// nonzero `y`, returns infinity with sign opposite to `y`. Raises ZE in
+/// nonzero `y`, returns infinity with sign opposite to `y`. Raises divide-by-zero in
 /// this case only if `y` is finite.
 #[inline]
 pub fn y_log2(x: Extended, y: Extended) -> Result {
@@ -161,7 +163,7 @@ pub fn y_log2(x: Extended, y: Extended) -> Result {
         } else {
             Computed::Finished(
                 Extended::infinity(!y.negative()),
-                Exceptions::ZE.when(!y.is_infinity()),
+                Flags::DIVIDE_BY_ZERO.when(!y.is_infinity()),
             )
         };
     }
@@ -192,7 +194,7 @@ pub fn y_log2(x: Extended, y: Extended) -> Result {
 
 /// Approximates `y × log2(1 + x)`. After NaN propagation, negative infinity for `x`
 /// and a zero operand paired with infinity are invalid. For finite `x ≤ −1`
-/// and finite nonzero `y`, returns `x` with PE. If both operands are finite
+/// and finite nonzero `y`, returns `x` with inexact. If both operands are finite
 /// and either is zero, returns zero with the sign of `x × y`.
 #[inline]
 pub fn y_log2p1(x: Extended, y: Extended) -> Result {
@@ -218,7 +220,7 @@ pub fn y_log2p1(x: Extended, y: Extended) -> Result {
         return exact(Extended::zero(negative));
     }
     if x.negative() && x.exponent() >= Extended::BIAS {
-        return Computed::Finished(x, Exceptions::PE);
+        return Computed::Finished(x, Flags::INEXACT);
     }
     deliver(Dyadic::from_extended(y) * logarithm::log2p1(Dyadic::from_extended(x)))
 }
@@ -263,7 +265,7 @@ enum Angle {
     Invalid(Result),
     Zero,
     // A nonzero argument with |x| < 2^-68. Sine and tangent use x, cosine uses
-    // one, and all four instruction forms raise PE.
+    // one, and all four instruction forms raise inexact.
     Tiny(Dyadic),
     Reducible(Dyadic),
 }
@@ -293,14 +295,14 @@ impl Angle {
 }
 
 fn exact(value: Extended) -> Result {
-    Computed::Finished(value, Exceptions::NONE)
+    Computed::Finished(value, Flags::NONE)
 }
 
 fn invalid() -> Result {
-    Computed::Finished(extended::DEFAULT_NAN, Exceptions::IE)
+    Computed::Finished(extended::DEFAULT_NAN, Flags::INVALID)
 }
 
-// Selects the quiet NaN result. Either signalling operand raises IE.
+// Selects the quiet NaN result. Either signalling operand raises invalid.
 fn nan(a: Extended, b: Extended) -> Result {
     let (value, exceptions) = extended::propagate_nan(a, b);
     Computed::Finished(value, exceptions)
@@ -313,7 +315,7 @@ fn negated(value: Extended) -> Extended {
     }
 }
 
-// Pass the leading bits and sticky bit to the finalizer. Deliver zero with PE.
+// Pass the leading bits and sticky bit to the finalizer. Deliver zero with inexact.
 fn deliver(value: Jammed) -> Result {
     let Dyadic {
         negative,
@@ -321,13 +323,12 @@ fn deliver(value: Jammed) -> Result {
         significand,
     } = value.leading;
     if significand == 0 {
-        return Computed::Finished(Extended::zero(negative), Exceptions::PE);
+        return Computed::Finished(Extended::zero(negative), Flags::INEXACT);
     }
-    Computed::Unfinished(Unrounded::from_parts(
+    Computed::Unfinished(Unrounded::new(
         negative,
         exponent,
-        (significand >> 64) as u64,
-        significand as u64 | u64::from(value.sticky),
+        significand | u128::from(value.sticky),
     ))
 }
 
@@ -349,8 +350,8 @@ mod tests {
     const PLUS_INFINITY: Extended = x(0x7FFF, 1 << 63);
     const MINUS_INFINITY: Extended = x(0xFFFF, 1 << 63);
     const QUIET_NAN: Extended = x(0x7FFF, 0xC000_0000_0000_0001);
-    // The real indefinite, with IE.
-    const INVALID: Result = Computed::Finished(x(0xFFFF, 0xC000_0000_0000_0000), Exceptions::IE);
+    // The real indefinite, with invalid.
+    const INVALID: Result = Computed::Finished(x(0xFFFF, 0xC000_0000_0000_0000), Flags::INVALID);
 
     // Rounds a kernel result to nearest with the masked response.
     fn masked(result: Result) -> Rounded<Extended> {
@@ -373,28 +374,22 @@ mod tests {
         let tiny = x(0xBFBA, 0xC000_0000_0000_0000);
         for result in [sin(tiny), tan(tiny)] {
             let rounded = masked(result.expect("an operand in range"));
-            assert_eq!((rounded.value, rounded.exceptions), (tiny, Exceptions::PE));
+            assert_eq!((rounded.value, rounded.flags), (tiny, Flags::INEXACT));
         }
         let cosine = masked(cos(tiny).expect("an operand in range"));
-        assert_eq!(
-            (cosine.value, cosine.exceptions),
-            (PLUS_ONE, Exceptions::PE)
-        );
+        assert_eq!((cosine.value, cosine.flags), (PLUS_ONE, Flags::INEXACT));
     }
 
     #[test]
     fn f2xm1_at_plus_and_minus_one_is_exact_with_pe() {
         let minus_half = x(0xBFFE, 1 << 63);
         let at_one = masked(exp2m1(PLUS_ONE));
-        assert_eq!(
-            (at_one.value, at_one.exceptions),
-            (PLUS_ONE, Exceptions::PE)
-        );
+        assert_eq!((at_one.value, at_one.flags), (PLUS_ONE, Flags::INEXACT));
         assert!(!at_one.rounded_up);
         let at_minus_one = masked(exp2m1(MINUS_ONE));
         assert_eq!(
-            (at_minus_one.value, at_minus_one.exceptions),
-            (minus_half, Exceptions::PE)
+            (at_minus_one.value, at_minus_one.flags),
+            (minus_half, Flags::INEXACT)
         );
     }
 
@@ -402,18 +397,18 @@ mod tests {
     fn fyl2x_of_zero_divides_by_zero_unless_y_is_infinite() {
         assert_eq!(
             y_log2(PLUS_ZERO, PLUS_ONE),
-            Computed::Finished(MINUS_INFINITY, Exceptions::ZE)
+            Computed::Finished(MINUS_INFINITY, Flags::DIVIDE_BY_ZERO)
         );
         assert_eq!(
             y_log2(MINUS_ZERO, MINUS_INFINITY),
-            Computed::Finished(PLUS_INFINITY, Exceptions::NONE)
+            Computed::Finished(PLUS_INFINITY, Flags::NONE)
         );
         assert_eq!(y_log2(PLUS_ZERO, PLUS_ZERO), INVALID);
     }
 
     #[test]
     fn a_nan_operand_takes_precedence_over_the_domain() {
-        let quiet = Computed::Finished(QUIET_NAN, Exceptions::NONE);
+        let quiet = Computed::Finished(QUIET_NAN, Flags::NONE);
         assert_eq!(y_log2(MINUS_ONE, QUIET_NAN), quiet);
         assert_eq!(y_log2p1(MINUS_INFINITY, QUIET_NAN), quiet);
         assert_eq!(atan2(QUIET_NAN, PLUS_ZERO), quiet);
@@ -423,7 +418,7 @@ mod tests {
 
     #[test]
     fn an_exact_zero_result_keeps_its_sign() {
-        let zero = |value| Computed::Finished(value, Exceptions::NONE);
+        let zero = |value| Computed::Finished(value, Flags::NONE);
         // log2(1) = 0, with the sign of y.
         assert_eq!(y_log2(PLUS_ONE, MINUS_ONE), zero(MINUS_ZERO));
         assert_eq!(y_log2(PLUS_ONE, PLUS_ONE), zero(PLUS_ZERO));
@@ -459,7 +454,7 @@ mod tests {
         // 2^64 + 1 has its last bit in the first place below the significand.
         let leading = Dyadic::new(true, (1 << 64) + 1, 0);
         let unrounded =
-            |extra| Computed::Unfinished(Unrounded::from_parts(true, 64, 1 << 63, extra));
+            |extra| Computed::Unfinished(Unrounded::from_words(true, 64, 1 << 63, extra));
         let exact = Jammed {
             leading,
             sticky: false,
@@ -472,7 +467,7 @@ mod tests {
         assert_eq!(deliver(inexact), unrounded(1 << 63 | 1));
         assert_eq!(
             deliver(Dyadic::ZERO.into()),
-            Computed::Finished(PLUS_ZERO, Exceptions::PE)
+            Computed::Finished(PLUS_ZERO, Flags::INEXACT)
         );
     }
 }

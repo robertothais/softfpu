@@ -67,27 +67,44 @@ pub struct Unrounded<F> {
 }
 
 impl<F> Unrounded<F> {
-    /// Constructs the exact signed magnitude `significand × 2^(exponent − 63)`.
-    /// The caller must set bit 63 of `significand` and supply an unbiased exponent
-    /// in `[-2^20, 2^20]`. [`Extended::normalized`] returns a biased exponent, so
-    /// subtract the bias of 16,383 from it first.
+    /// Constructs `significand × 2^(exponent − 127)` with its sign. Bit 127 of
+    /// `significand` must be set, and the unbiased exponent, which is the
+    /// exponent of that leading bit, must lie in `[-2^20, 2^20]`.
+    /// [`Extended::normalized`] returns a biased exponent, so subtract the bias
+    /// of 16,383 from it first. For a value with more than 128 significant bits,
+    /// set the lowest bit of `significand` if any discarded bit is nonzero.
+    /// Rounding then gives the correctly rounded result.
     ///
     /// # Panics
     ///
     /// Panics if debug assertions are enabled and either precondition is violated.
-    #[inline]
-    pub fn new(negative: bool, exponent: i32, significand: u64) -> Unrounded<F> {
-        debug_assert!(significand >> 63 != 0, "significand must have bit 63 set");
+    pub fn new(negative: bool, exponent: i32, significand: u128) -> Unrounded<F> {
+        Unrounded::from_words(
+            negative,
+            exponent,
+            (significand >> 64) as u64,
+            significand as u64,
+        )
+    }
+
+    // Builds `(significand + extra × 2^−64) × 2^(exponent − 63)` from the two
+    // words a kernel produces, with the preconditions of `new`.
+    pub(crate) fn from_words(
+        negative: bool,
+        exponent: i32,
+        significand: u64,
+        extra: u64,
+    ) -> Unrounded<F> {
+        debug_assert!(significand >> 63 != 0, "significand must have bit 127 set");
         debug_assert!(
             (-(1 << 20)..=1 << 20).contains(&exponent),
             "exponent outside [-2^20, 2^20]"
         );
-
         Unrounded {
             negative,
             exponent,
             significand,
-            extra: 0,
+            extra,
             format: PhantomData,
         }
     }
@@ -96,23 +113,6 @@ impl<F> Unrounded<F> {
     // responses read them.
     pub(crate) fn parts(self) -> (bool, i32, u64, u64) {
         (self.negative, self.exponent, self.significand, self.extra)
-    }
-
-    // Builds the value (significand + extra * 2^-64) * 2^(exponent - 63) with
-    // its sign. The caller ensures that the value is valid at F's precision.
-    pub(crate) fn from_parts(
-        negative: bool,
-        exponent: i32,
-        significand: u64,
-        extra: u64,
-    ) -> Unrounded<F> {
-        Unrounded {
-            negative,
-            exponent,
-            significand,
-            extra,
-            format: PhantomData,
-        }
     }
 }
 
@@ -197,7 +197,10 @@ struct RoundedSignificand {
 // Rounds significand:extra with `drop` low significand bits discarded.
 // Returns the significand, carry, inexact flag and magnitude increment.
 // A carry with a zero significand represents 2^64.
-#[inline]
+// Forced in Wasm, where the hint alone leaves it out of line in
+// `extended_general`; natively, the hint.
+#[cfg_attr(target_arch = "wasm32", inline(always))]
+#[cfg_attr(not(target_arch = "wasm32"), inline)]
 fn round_at(
     significand: u64,
     extra: u64,
@@ -258,6 +261,7 @@ fn round_at(
 
 // Encodes a masked binary result. The leading bit of the rounded significand
 // contributes to the exponent field (doc/rounding.md#normal-numbers-and-overflow).
+// Without the hint, its callers leave it out of line.
 #[inline]
 fn binary<const P: u32, const EMIN: i32, const MAX_FIELD: u64>(
     negative: bool,
@@ -299,7 +303,7 @@ fn binary<const P: u32, const EMIN: i32, const MAX_FIELD: u64>(
         return Rounded {
             // The sign and exponent are ready before the significand is.
             value: ((sign | u64::from(base) << (p - 1)) + (jammed >> drop)) + increment,
-            exceptions: Flags::INEXACT.when(low != 0),
+            flags: Flags::INEXACT.when(low != 0),
             rounded_up: increment != 0,
             tiny: false,
         };
@@ -308,7 +312,7 @@ fn binary<const P: u32, const EMIN: i32, const MAX_FIELD: u64>(
     let multiple = (rounded.significand >> drop) + (u64::from(rounded.carry) << p);
     Rounded {
         value: sign | ((u64::from(base) << (p - 1)) + multiple),
-        exceptions: Flags::INEXACT.when(rounded.inexact),
+        flags: Flags::INEXACT.when(rounded.inexact),
         rounded_up: rounded.rounded_up,
         tiny: false,
     }
@@ -317,7 +321,7 @@ fn binary<const P: u32, const EMIN: i32, const MAX_FIELD: u64>(
 // Rounds at the edges of the range. A magnitude below 2^emin goes onto the
 // denormal grid. A value with an exponent of emax or more may overflow after
 // rounding.
-#[cold]
+// Out of line, so that `binary` stays small enough for its callers to inline.
 #[inline(never)]
 fn binary_edge<const P: u32, const EMIN: i32, const MAX_FIELD: u64>(
     negative: bool,
@@ -348,14 +352,14 @@ fn binary_edge<const P: u32, const EMIN: i32, const MAX_FIELD: u64>(
         let away = away(rounding, negative);
         return Rounded {
             value: (max_field << (p - 1)) - u64::from(!away),
-            exceptions: Flags::OVERFLOW | Flags::INEXACT,
+            flags: Flags::OVERFLOW | Flags::INEXACT,
             rounded_up: away,
             tiny: false,
         };
     }
     Rounded {
         value: ((exponent.wrapping_sub(emin) as u64) << (p - 1)) + multiple,
-        exceptions: Flags::INEXACT.when(rounded.inexact),
+        flags: Flags::INEXACT.when(rounded.inexact),
         rounded_up: rounded.rounded_up,
         tiny: false,
     }
@@ -384,7 +388,7 @@ fn binary_denormal<const P: u32, const EMIN: i32, const MAX_FIELD: u64>(
     );
     Rounded {
         value: multiple,
-        exceptions: (Flags::INEXACT | Flags::UNDERFLOW.when(tiny)).when(inexact),
+        flags: (Flags::INEXACT | Flags::UNDERFLOW.when(tiny)).when(inexact),
         rounded_up: up,
         tiny,
     }
@@ -395,6 +399,7 @@ fn binary_denormal<const P: u32, const EMIN: i32, const MAX_FIELD: u64>(
 // `below` >= 1 places under 2^emin. Returns the result as a multiple of the
 // grid's unit, whether it is inexact, and whether it was rounded up. The
 // multiple is at most 2^(63 - drop), which is the smallest normal number.
+// Without the hint, its callers leave it out of line.
 #[inline]
 pub(crate) fn units(
     significand: u64,
@@ -425,7 +430,6 @@ pub(crate) fn units(
 
 // Tests tininess at the selected precision. Only a value one exponent below
 // emin can carry into the normal range with an unbounded exponent.
-#[inline]
 fn tiny(
     tininess: Tininess,
     below: u32,
@@ -444,17 +448,18 @@ fn tiny(
 }
 
 // The exponent field and significand of a rounded 80-bit magnitude, its
-// exception flags, and the `rounded_up` and `tiny` indicators.
-pub(crate) struct ExtendedParts<F> {
+// flags, and the `rounded_up` and `tiny` indicators.
+pub(crate) struct ExtendedParts {
     pub(crate) field: u16,
     pub(crate) significand: u64,
-    pub(crate) flags: F,
+    pub(crate) flags: Flags,
     pub(crate) rounded_up: bool,
     pub(crate) tiny: bool,
 }
 
 // Handles the full-precision normal range inline. Reduced precision and
 // both exponent boundaries use extended_general.
+// Without the hint, its callers leave it out of line.
 #[inline]
 pub(crate) fn extended(
     intermediate: Unrounded<Extended>,
@@ -481,7 +486,7 @@ pub(crate) fn extended(
                 // for 2^64. Otherwise bit 63 is already set.
                 significand: rounded.significand | 1 << 63,
             },
-            exceptions: Flags::INEXACT.when(rounded.inexact),
+            flags: Flags::INEXACT.when(rounded.inexact),
             rounded_up: rounded.rounded_up,
             tiny: false,
         };
@@ -489,7 +494,6 @@ pub(crate) fn extended(
     extended_general(intermediate, rounding, precision, tininess)
 }
 
-#[inline(never)]
 pub(crate) fn extended_general(
     intermediate: Unrounded<Extended>,
     rounding: Rounding,
@@ -510,7 +514,7 @@ pub(crate) fn extended_general(
             sign_exponent: u16::from(intermediate.negative) << 15 | parts.field,
             significand: parts.significand,
         },
-        exceptions: parts.flags,
+        flags: parts.flags,
         rounded_up: parts.rounded_up,
         tiny: parts.tiny,
     }
@@ -524,7 +528,7 @@ fn extended_range(
     rounding: Rounding,
     drop: u32,
     tininess: Tininess,
-) -> ExtendedParts<Flags> {
+) -> ExtendedParts {
     if exponent < Extended::MIN_EXPONENT {
         return extended_denormal(
             negative,
@@ -565,7 +569,7 @@ fn extended_denormal(
     rounding: Rounding,
     drop: u32,
     tininess: Tininess,
-) -> ExtendedParts<Flags> {
+) -> ExtendedParts {
     let below = Extended::MIN_EXPONENT.wrapping_sub(exponent) as u32;
     let (multiple, inexact, up) = units(significand, extra, drop, below, rounding, negative);
     let tiny = tiny(
@@ -592,6 +596,7 @@ fn extended_denormal(
 
 // Returns the exponent, significand, inexact flag and magnitude increment
 // after rounding with an unbounded exponent.
+// Without the hint, its callers leave it out of line.
 #[inline]
 pub(crate) fn unbounded(
     negative: bool,

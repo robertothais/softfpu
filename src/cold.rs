@@ -54,6 +54,7 @@ impl Return {
         }
     }
 
+    // Forced: with the hint alone, its callers leave it out of line.
     #[inline(always)]
     pub(crate) fn into_computed<T: Format>(self) -> Computed<T> {
         if self.high >> 24 & 1 != 0 {

@@ -4,10 +4,10 @@
 // and check that they complete without panicking.
 
 use crate::test_util::{PRECISIONS, ROUNDINGS, Rng, pattern};
-use crate::x86::{self, Exceptions, Real, X86};
+use crate::x86::{self, Real, X86};
 use crate::{
-    Computed, Double, Extended, Flags, InvalidConversion, Precision, Relation, Rounded, Rounding,
-    Single, Tininess, Unrounded,
+    Category, Computed, Double, Extended, Flags, InvalidConversion, Precision, Relation, Rounded,
+    Rounding, Single, Tininess, Unrounded,
 };
 
 #[test]
@@ -103,6 +103,67 @@ fn accessors() {
         Double(0x7FF0_0000_0000_0001).is_nan()
             && <Double as Real>::is_signalling_nan(Double(0x7FF0_0000_0000_0001))
     );
+    assert!(Single(1).is_denormal() && Single(0x8040_0000).is_denormal());
+    assert!(!Single(0).is_denormal() && !Single(0x0080_0000).is_denormal());
+    assert!(Double(1).is_denormal() && !Double(1 << 52).is_denormal());
+    assert!(!Double(1 << 63).is_denormal());
+    assert_eq!(
+        (Single::zero(false), Single::zero(true)),
+        (Single(0), Single(0x8000_0000))
+    );
+    assert_eq!(
+        (Double::zero(false), Double::zero(true)),
+        (Double(0), Double(1 << 63))
+    );
+}
+
+#[test]
+fn extended_encodings_classify_and_canonicalize() {
+    let e = |sign_exponent, significand| Extended {
+        sign_exponent,
+        significand,
+    };
+    let unsupported = [
+        e(0x3FFF, 1 << 62),               // unnormal
+        e(0x7FFF, 0),                     // pseudo-infinity
+        e(0x7FFF, 0x4000_0000_0000_0001), // pseudo-NaN
+    ];
+    for value in unsupported {
+        assert_eq!(value.classify(), Category::Unsupported);
+        assert_eq!(value.canonical(), None);
+        assert!(!value.is_denormal());
+    }
+    let canonical = [
+        (e(0x8000, 0), Category::Zero),
+        (e(0x0000, 1), Category::Denormal),
+        (e(0x3FFF, 1 << 63), Category::Normal),
+        (e(0xFFFF, 1 << 63), Category::Infinity),
+        (e(0x7FFF, 0xC000_0000_0000_0000), Category::Nan),
+        (e(0x7FFF, 0x8000_0000_0000_0001), Category::Nan),
+    ];
+    for (value, category) in canonical {
+        assert_eq!(value.classify(), category);
+        assert_eq!(value.canonical(), Some(value));
+        assert_eq!(value.is_denormal(), category == Category::Denormal);
+    }
+    // A pseudo-denormal is a denormal whose canonical form has exponent one.
+    let pseudo = e(0x8000, 1 << 63 | 5);
+    assert_eq!(pseudo.classify(), Category::Denormal);
+    assert!(pseudo.is_denormal());
+    assert_eq!(pseudo.canonical(), Some(e(0x8001, 1 << 63 | 5)));
+
+    let mut rng = Rng(0x2545_F491_4F6C_DD1D);
+    for _ in 0..100_000 {
+        let value = e(rng.next() as u16, rng.next());
+        let category = value.classify();
+        assert_eq!(value.is_zero(), category == Category::Zero);
+        assert_eq!(value.is_nan(), category == Category::Nan);
+        assert_eq!(value.is_infinity(), category == Category::Infinity);
+        assert_eq!(
+            value.canonical().is_none(),
+            category == Category::Unsupported
+        );
+    }
 }
 
 #[test]
@@ -145,14 +206,14 @@ fn adjacent_values_match_the_binary_formats() {
 fn hand_built_intermediates() {
     // 1.0 is exact at every precision and in every mode.
     for rounding in ROUNDINGS {
-        let one: Unrounded<Extended> = Unrounded::new(false, 0, 1 << 63);
+        let one: Unrounded<Extended> = Unrounded::from_words(false, 0, 1 << 63, 0);
         for precision in PRECISIONS {
             let r = one.round(rounding, precision, Tininess::AfterRounding);
             assert_eq!(
                 (
                     r.value.sign_exponent,
                     r.value.significand,
-                    r.exceptions,
+                    r.flags,
                     r.rounded_up,
                     r.tiny
                 ),
@@ -163,12 +224,12 @@ fn hand_built_intermediates() {
     // 2^-150 is half the smallest binary32 denormal. It is a tie, so it rounds
     // to zero to nearest and to the smallest denormal upward. It is tiny in
     // both cases.
-    let half: Unrounded<Single> = Unrounded::new(false, -150, 1 << 63);
+    let half: Unrounded<Single> = Unrounded::from_words(false, -150, 1 << 63, 0);
     let nearest = half.round(Rounding::Nearest, Tininess::AfterRounding);
     assert_eq!(
         (
             nearest.value,
-            nearest.exceptions,
+            nearest.flags,
             nearest.rounded_up,
             nearest.tiny
         ),
@@ -176,12 +237,12 @@ fn hand_built_intermediates() {
     );
     let up = half.round(Rounding::Up, Tininess::BeforeRounding);
     assert_eq!(
-        (up.value, up.exceptions, up.rounded_up, up.tiny),
+        (up.value, up.flags, up.rounded_up, up.tiny),
         (Single(1), Flags::UNDERFLOW | Flags::INEXACT, true, true)
     );
     // At the maximum input exponent, rounding this negative value upward
     // gives the most negative finite binary64 value. Rounding down gives −∞.
-    let huge: Unrounded<Double> = Unrounded::new(true, 1 << 20, u64::MAX);
+    let huge: Unrounded<Double> = Unrounded::from_words(true, 1 << 20, u64::MAX, 0);
     assert_eq!(
         huge.round(Rounding::Up, Tininess::AfterRounding).value,
         Double(0xFFEF_FFFF_FFFF_FFFF)
@@ -192,14 +253,14 @@ fn hand_built_intermediates() {
     );
     // At the minimum input exponent, round-to-nearest gives +0 with underflow
     // and inexact.
-    let minute: Unrounded<Extended> = Unrounded::new(false, -(1 << 20), 1 << 63);
+    let minute: Unrounded<Extended> = Unrounded::from_words(false, -(1 << 20), 1 << 63, 0);
     let r = minute.round(
         Rounding::Nearest,
         Precision::Double,
         Tininess::AfterRounding,
     );
     assert_eq!(
-        (r.value, r.exceptions, r.tiny),
+        (r.value, r.flags, r.tiny),
         (
             Extended::zero(false),
             Flags::UNDERFLOW | Flags::INEXACT,
@@ -208,21 +269,21 @@ fn hand_built_intermediates() {
     );
     // The value lies just below 2^emin and rounds up to it. It is tiny before
     // rounding and not tiny after.
-    let edge: Unrounded<Double> = Unrounded::new(false, -1023, u64::MAX);
+    let edge: Unrounded<Double> = Unrounded::from_words(false, -1023, u64::MAX, 0);
     let after = edge.round(Rounding::Nearest, Tininess::AfterRounding);
     let before = edge.round(Rounding::Nearest, Tininess::BeforeRounding);
     assert_eq!(
-        (after.value, after.tiny, after.exceptions),
+        (after.value, after.tiny, after.flags),
         (Double(1 << 52), false, Flags::INEXACT)
     );
     assert_eq!(
-        (before.value, before.tiny, before.exceptions),
+        (before.value, before.tiny, before.flags),
         (Double(1 << 52), true, Flags::UNDERFLOW | Flags::INEXACT)
     );
     // 2^-127 * (1 + 2^-23 + 2^-63) is just above the midpoint of two binary32
     // denormals, so it rounds up. Rounding it to 24 bits first would leave
     // the midpoint itself, which rounds to even.
-    let above: Unrounded<Single> = Unrounded::new(false, -127, 1 << 63 | 1 << 40 | 1);
+    let above: Unrounded<Single> = Unrounded::from_words(false, -127, 1 << 63 | 1 << 40 | 1, 0);
     assert_eq!(
         above
             .round(Rounding::Nearest, Tininess::AfterRounding)
@@ -254,7 +315,7 @@ fn a_slow_path_product_keeps_its_low_tail_bits() {
         )
     });
     assert_eq!(product.value, extended(1, 0xA000_0000_0000_0005));
-    assert_eq!(product.exceptions, Flags::INEXACT);
+    assert_eq!(product.flags, Flags::INEXACT);
     assert!(product.rounded_up);
 }
 
@@ -293,7 +354,7 @@ fn an_extended_root_just_below_a_64_bit_value_rounds_down() {
         )
     });
     assert_eq!(root.value, extended(0x3FFF, 1 << 63));
-    assert_eq!(root.exceptions, Flags::INEXACT);
+    assert_eq!(root.flags, Flags::INEXACT);
 }
 
 #[test]
@@ -303,13 +364,11 @@ fn settle_calls_its_closure_only_when_unfinished() {
         finished.settle(|_| Rounded::exact(Single(0), Flags::NONE)),
         Rounded::exact(Single(7), Flags::INVALID)
     );
-    let unfinished: Computed<Single> = Computed::Unfinished(Unrounded::new(false, 0, 1 << 63));
+    let unfinished: Computed<Single> =
+        Computed::Unfinished(Unrounded::from_words(false, 0, 1 << 63, 0));
     let settled = unfinished.settle(|u| u.round(Rounding::Nearest, Tininess::AfterRounding));
     assert_eq!(settled.value, Single(0x3F80_0000));
-    assert_eq!(
-        settled.map(|v| v.0).map_exceptions(Exceptions::from).value,
-        0x3F80_0000
-    );
+    assert_eq!(settled.map(|v| v.0).value, 0x3F80_0000);
 }
 
 // Runs every arithmetic operation on arbitrary bit patterns, the
@@ -369,7 +428,7 @@ fn nothing_panics() {
             if let Computed::Unfinished(u) = c {
                 let _ = u.round(rounding, Tininess::BeforeRounding);
                 let _ = u.round(rounding, Tininess::AfterRounding);
-                let _ = <Double as Real>::unmasked_exceptions(u, rounding);
+                let _ = <Double as Real>::unmasked_flags(u, rounding);
             }
         }
         let (a, b) = (
@@ -386,13 +445,17 @@ fn nothing_panics() {
             if let Computed::Unfinished(u) = c {
                 let _ = u.round(rounding, Tininess::BeforeRounding);
                 let _ = u.round(rounding, Tininess::AfterRounding);
-                let _ = <Single as Real>::unmasked_exceptions(u, rounding);
+                let _ = <Single as Real>::unmasked_flags(u, rounding);
             }
         }
         // Hand-built intermediates at the ends of the allowed exponent range.
         let exponent = (rng.next() % (1 << 21)) as i32 - (1 << 20);
-        let u: Unrounded<Extended> =
-            Unrounded::new(rng.next() & 1 == 0, exponent, extreme(&mut rng) | 1 << 63);
+        let u: Unrounded<Extended> = Unrounded::from_words(
+            rng.next() & 1 == 0,
+            exponent,
+            extreme(&mut rng) | 1 << 63,
+            0,
+        );
         for precision in PRECISIONS {
             let _ = u.round(rounding, precision, Tininess::AfterRounding);
             let _ = x86::extended::round_unmasked(u, rounding, precision);
@@ -439,7 +502,7 @@ fn sums_commute_after_rounding() {
                     settle(a.subtract::<X86>(b, rounding)),
                     settle(b.subtract::<X86>(a, rounding)),
                 );
-                assert_eq!(forward.exceptions, backward.exceptions);
+                assert_eq!(forward.flags, backward.flags);
                 assert_eq!(forward.value.significand, backward.value.significand);
                 assert_eq!(
                     forward.value.sign_exponent & 0x7FFF,
@@ -543,7 +606,7 @@ fn to_integer_matches_the_model() {
                 } else {
                     Ok(Rounded {
                         value: rounded as i64,
-                        exceptions: Flags::INEXACT.when(rest != 0),
+                        flags: Flags::INEXACT.when(rest != 0),
                         rounded_up: up,
                         tiny: false,
                     })
@@ -567,7 +630,7 @@ fn to_integer_matches_the_model() {
                 let d = value
                     .to_double::<X86>()
                     .settle(|u| u.round(rounding, Tininess::AfterRounding));
-                assert_eq!(d.exceptions, Flags::NONE);
+                assert_eq!(d.flags, Flags::NONE);
                 assert_eq!(
                     d.value.to_i32(rounding).map(|r| r.map(i64::from)),
                     expect(i32::MIN.into(), i32::MAX.into())
@@ -578,7 +641,7 @@ fn to_integer_matches_the_model() {
                 let s = value
                     .to_single::<X86>()
                     .settle(|u| u.round(rounding, Tininess::AfterRounding));
-                assert_eq!(s.exceptions, Flags::NONE);
+                assert_eq!(s.flags, Flags::NONE);
                 assert_eq!(
                     s.value.to_i32(rounding).map(|r| r.map(i64::from)),
                     expect(i32::MIN.into(), i32::MAX.into())
@@ -595,7 +658,7 @@ fn to_integer_matches_the_model() {
             // Rounding to an integral value agrees with the integer.
             let integral = value.round_to_integral::<X86>(rounding);
             assert_eq!(
-                (integral.exceptions, integral.rounded_up),
+                (integral.flags, integral.rounded_up),
                 (Flags::INEXACT.when(rest != 0), up)
             );
             if whole + u128::from(up) == 0 {
@@ -658,7 +721,7 @@ fn compare_is_consistent_across_formats() {
             assert_eq!(b.compare::<X86>(a, signalling).0, reverse);
             assert_eq!(
                 x86::extended::compare(ea, eb, signalling),
-                (narrow.0, Exceptions::NONE)
+                (narrow.0, Flags::NONE)
             );
         }
     }
@@ -671,19 +734,19 @@ fn compare_is_consistent_across_formats() {
 fn conversions_do_not_panic() {
     assert_eq!(
         <Single as Real>::to_i32(Single(0x7FC0_0000), Rounding::Nearest),
-        x86::Rounded::exact(i32::MIN, Exceptions::IE)
+        x86::Rounded::exact(i32::MIN, Flags::INVALID)
     );
     assert_eq!(
         <Double as Real>::to_i32(Double(0x41E0_0000_0000_0000), Rounding::Nearest),
-        x86::Rounded::exact(i32::MIN, Exceptions::IE)
+        x86::Rounded::exact(i32::MIN, Flags::INVALID)
     );
     assert_eq!(
         <Double as Real>::to_i32(Double(0xC1E0_0000_0000_0000), Rounding::Nearest),
-        x86::Rounded::exact(i32::MIN, Exceptions::NONE)
+        x86::Rounded::exact(i32::MIN, Flags::NONE)
     );
     assert_eq!(
         x86::extended::to_i16(Extended::infinity(false), Rounding::Up),
-        x86::Rounded::exact(i16::MIN, Exceptions::IE)
+        x86::Rounded::exact(i16::MIN, Flags::INVALID)
     );
     let mut rng = Rng(0x3C6E_F372_FE94_F82B);
     for _ in 0..300_000 {
@@ -722,20 +785,20 @@ fn conversions_do_not_panic() {
             x86::extended::compare(e, other, false),
         );
         for c in [
-            e.to_single::<X86>().map_exceptions(|_| ()),
-            x86::extended::to_single(e).map_exceptions(|_| ()),
+            e.to_single::<X86>().map_flags(|_| ()),
+            x86::extended::to_single(e).map_flags(|_| ()),
         ] {
             if let Computed::Unfinished(u) = c {
                 let _ = (
                     u.round(rounding, Tininess::AfterRounding),
-                    <Single as Real>::unmasked_exceptions(u, rounding),
+                    <Single as Real>::unmasked_flags(u, rounding),
                 );
             }
         }
         if let Computed::Unfinished(u) = e.to_double::<X86>() {
             let _ = (
                 u.round(rounding, Tininess::BeforeRounding),
-                <Double as Real>::unmasked_exceptions(u, rounding),
+                <Double as Real>::unmasked_flags(u, rounding),
             );
         }
         let (d, s) = (
@@ -773,9 +836,9 @@ fn conversions_do_not_panic() {
 
 #[cfg(debug_assertions)]
 #[test]
-#[should_panic(expected = "significand must have bit 63 set")]
+#[should_panic(expected = "significand must have bit 127 set")]
 fn intermediate_requires_a_normalized_significand() {
-    let _ = Unrounded::<Single>::new(false, 0, u64::MAX >> 1);
+    let _ = Unrounded::<Single>::new(false, 0, u128::MAX >> 1);
 }
 
 #[cfg(debug_assertions)]
@@ -783,7 +846,7 @@ fn intermediate_requires_a_normalized_significand() {
 fn intermediate_rejects_exponents_outside_the_constructor_range() {
     for exponent in [-(1 << 20) - 1, (1 << 20) + 1] {
         assert!(
-            std::panic::catch_unwind(|| Unrounded::<Extended>::new(false, exponent, 1 << 63))
+            std::panic::catch_unwind(|| Unrounded::<Extended>::new(false, exponent, 1 << 127))
                 .is_err()
         );
     }

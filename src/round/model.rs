@@ -5,7 +5,7 @@
 use proptest::prelude::*;
 
 use crate::test_util::{PRECISIONS, ROUNDINGS, Rng, model_config, pattern};
-use crate::x86::{Double, Exceptions, Extended, Precision, Rounded, Rounding, Single};
+use crate::x86::{Double, Extended, Flags, Precision, Rounded, Rounding, Single};
 use crate::x86::{Real, extended};
 use crate::{Computed, Tininess, Unrounded};
 
@@ -19,7 +19,7 @@ struct Grid {
     adjust: i32,
     // The exception an unmasked range response reports when infinity or
     // zero replaces an adjusted result that is still out of range.
-    replacement: Exceptions,
+    replacement: Flags,
 }
 
 const SINGLE: Grid = Grid {
@@ -27,14 +27,14 @@ const SINGLE: Grid = Grid {
     emin: -126,
     emax: 127,
     adjust: 192,
-    replacement: Exceptions::NONE,
+    replacement: Flags::NONE,
 };
 const DOUBLE: Grid = Grid {
     precision: 53,
     emin: -1022,
     emax: 1023,
     adjust: 1536,
-    replacement: Exceptions::NONE,
+    replacement: Flags::NONE,
 };
 
 // Builds the 80-bit grid at `precision`, preserving the full exponent range.
@@ -48,7 +48,7 @@ fn extended_grid(precision: Precision) -> Grid {
         emin: -16382,
         emax: 16383,
         adjust: 24_576,
-        replacement: Exceptions::PE,
+        replacement: Flags::INEXACT,
     }
 }
 
@@ -78,7 +78,7 @@ impl Magnitude {
 struct Outcome {
     negative: bool,
     magnitude: Magnitude,
-    exceptions: Exceptions,
+    flags: Flags,
     rounded_up: bool,
     tiny: bool,
 }
@@ -117,8 +117,8 @@ fn below(r: u128, q: i32, limit: i32) -> bool {
 // Rounds the output on a grid whose step is the larger of the value's
 // precision step and the denormal step.
 // On overflow, returns infinity for nearest or away-from-zero rounding,
-// or the largest finite value otherwise. Both cases report OE and PE.
-// Reports UE only when the result is tiny and inexact.
+// or the largest finite value otherwise. Both cases report overflow and
+// inexact. Reports underflow only when the result is tiny and inexact.
 fn reference(
     negative: bool,
     m: u128,
@@ -157,22 +157,22 @@ fn reference(
         return Outcome {
             negative,
             magnitude,
-            exceptions: Exceptions::OE | Exceptions::PE,
+            flags: Flags::OVERFLOW | Flags::INEXACT,
             rounded_up: away,
             tiny: false,
         };
     }
-    let mut exceptions = Exceptions::NONE;
+    let mut flags = Flags::NONE;
     if inexact {
-        exceptions |= Exceptions::PE;
+        flags |= Flags::INEXACT;
         if tiny {
-            exceptions |= Exceptions::UE;
+            flags |= Flags::UNDERFLOW;
         }
     }
     Outcome {
         negative,
         magnitude: Magnitude::of(r, step),
-        exceptions,
+        flags,
         rounded_up,
         tiny,
     }
@@ -182,11 +182,11 @@ fn reference(
 // Rounds to the selected precision with an unbounded exponent.
 // Values with fewer significand bits than the precision remain exact.
 // Marks a rounded value below the smallest normal as tiny.
-// For overflow, divides the rounded value by 2^adjust and reports OE.
-// For a tiny result, multiplies it by 2^adjust and reports UE.
+// For overflow, divides the rounded value by 2^adjust and reports overflow.
+// For a tiny result, multiplies it by 2^adjust and reports underflow.
 // If it remains out of range, substitutes infinity or zero and reports the
-// grid's replacement exception. Infinity sets rounded_up; zero clears it.
-// Inexact rounding also reports PE.
+// grid's replacement flag. Infinity sets rounded_up; zero clears it.
+// Inexact rounding also reports inexact.
 fn reference_unmasked(negative: bool, m: u128, s: i32, grid: Grid, rounding: Rounding) -> Outcome {
     let Grid {
         precision,
@@ -199,21 +199,21 @@ fn reference_unmasked(negative: bool, m: u128, s: i32, grid: Grid, rounding: Rou
     let own = s + (length - precision).max(0);
     let (r, inexact, rounded_up) = round_at(m, (own - s) as u32, rounding, negative);
     let tiny = below(r, own, emin);
-    let (q, mut exceptions) = if !below(r, own, emax + 1) {
-        (own - adjust, Exceptions::OE)
+    let (q, mut flags) = if !below(r, own, emax + 1) {
+        (own - adjust, Flags::OVERFLOW)
     } else if tiny {
-        (own + adjust, Exceptions::UE)
+        (own + adjust, Flags::UNDERFLOW)
     } else {
-        (own, Exceptions::NONE)
+        (own, Flags::NONE)
     };
     if inexact {
-        exceptions |= Exceptions::PE;
+        flags |= Flags::INEXACT;
     }
     let (magnitude, rounded_up) = if !below(r, q, emax + 1) {
-        exceptions |= replacement;
+        flags |= replacement;
         (Magnitude::Infinity, true)
     } else if below(r, q, emin) {
-        exceptions |= replacement;
+        flags |= replacement;
         (Magnitude::Zero, false)
     } else {
         (Magnitude::of(r, q), rounded_up)
@@ -221,7 +221,7 @@ fn reference_unmasked(negative: bool, m: u128, s: i32, grid: Grid, rounding: Rou
     Outcome {
         negative,
         magnitude,
-        exceptions,
+        flags,
         rounded_up,
         tiny,
     }
@@ -281,7 +281,7 @@ fn outcome<T>(negative: bool, magnitude: Magnitude, rounded: &Rounded<T>) -> Out
     Outcome {
         negative,
         magnitude,
-        exceptions: rounded.exceptions,
+        flags: rounded.flags,
         rounded_up: rounded.rounded_up,
         tiny: rounded.tiny,
     }
@@ -404,7 +404,7 @@ fn unrounded<F: std::fmt::Debug>(
         low_bits(64),
     )
         .prop_map(move |(negative, exponent, kept, discarded, extra)| {
-            Unrounded::from_parts(negative, exponent, 1 << 63 | kept << low | discarded, extra)
+            Unrounded::from_words(negative, exponent, 1 << 63 | kept << low | discarded, extra)
         })
 }
 
@@ -444,25 +444,25 @@ proptest! {
     }
 
     #[test]
-    fn a_32_bit_result_s_unmasked_exceptions_come_from_its_exact_value(
+    fn a_32_bit_result_s_unmasked_flags_come_from_its_exact_value(
         u in unrounded(SINGLE, true),
         rounding in rounding(),
     ) {
         let (m, s) = exact(u);
-        let subject = <Single as Real>::unmasked_exceptions(u, rounding);
+        let subject = <Single as Real>::unmasked_flags(u, rounding);
         let reference = reference_unmasked(u.negative, m, s, SINGLE, rounding);
-        prop_assert_eq!(subject, reference.exceptions);
+        prop_assert_eq!(subject, reference.flags);
     }
 
     #[test]
-    fn a_64_bit_result_s_unmasked_exceptions_come_from_its_exact_value(
+    fn a_64_bit_result_s_unmasked_flags_come_from_its_exact_value(
         u in unrounded(DOUBLE, true),
         rounding in rounding(),
     ) {
         let (m, s) = exact(u);
-        let subject = <Double as Real>::unmasked_exceptions(u, rounding);
+        let subject = <Double as Real>::unmasked_flags(u, rounding);
         let reference = reference_unmasked(u.negative, m, s, DOUBLE, rounding);
-        prop_assert_eq!(subject, reference.exceptions);
+        prop_assert_eq!(subject, reference.flags);
     }
 
     #[test]
@@ -478,55 +478,56 @@ proptest! {
 }
 
 // The exact products 2^127 * 2, 2^1023 * 2 and 2^16383 * 2 overflow.
-// The masked response returns infinity with OE and PE. An unmasked OE
-// reports only OE, and the 80-bit response divides the result by 2^24576.
+// The masked response returns infinity with overflow and inexact. An unmasked
+// overflow reports only overflow, and the 80-bit response divides the result
+// by 2^24576.
 #[test]
 fn an_exact_overflow_is_exact_only_unmasked() {
-    let s = Unrounded::<Single>::new(false, 128, 1 << 63);
+    let s = Unrounded::<Single>::from_words(false, 128, 1 << 63, 0);
     let masked = <Single as Real>::round(s, Rounding::Nearest);
-    assert_eq!(masked.exceptions, Exceptions::OE | Exceptions::PE);
-    let unmasked = <Single as Real>::unmasked_exceptions(s, Rounding::Nearest);
-    assert_eq!(unmasked, Exceptions::OE);
+    assert_eq!(masked.flags, Flags::OVERFLOW | Flags::INEXACT);
+    let unmasked = <Single as Real>::unmasked_flags(s, Rounding::Nearest);
+    assert_eq!(unmasked, Flags::OVERFLOW);
 
-    let d = Unrounded::<Double>::new(false, 1024, 1 << 63);
+    let d = Unrounded::<Double>::from_words(false, 1024, 1 << 63, 0);
     let masked = <Double as Real>::round(d, Rounding::Nearest);
-    assert_eq!(masked.exceptions, Exceptions::OE | Exceptions::PE);
-    let unmasked = <Double as Real>::unmasked_exceptions(d, Rounding::Nearest);
-    assert_eq!(unmasked, Exceptions::OE);
+    assert_eq!(masked.flags, Flags::OVERFLOW | Flags::INEXACT);
+    let unmasked = <Double as Real>::unmasked_flags(d, Rounding::Nearest);
+    assert_eq!(unmasked, Flags::OVERFLOW);
 
-    let u = Unrounded::<Extended>::new(false, 16384, 1 << 63);
+    let u = Unrounded::<Extended>::from_words(false, 16384, 1 << 63, 0);
     let masked = extended::round(u, Rounding::Nearest, Precision::Extended);
-    assert_eq!(masked.exceptions, Exceptions::OE | Exceptions::PE);
+    assert_eq!(masked.flags, Flags::OVERFLOW | Flags::INEXACT);
     let unmasked = extended::round_unmasked(u, Rounding::Nearest, Precision::Extended);
-    assert_eq!(unmasked.exceptions, Exceptions::OE);
+    assert_eq!(unmasked.flags, Flags::OVERFLOW);
     assert_eq!(unmasked.value.sign_exponent, 0x7FFF - 24_576);
 }
 
 // 2^-127 * (1 + 2^-23) is exact at an unbounded exponent and inexact on the
-// 32-bit denormal grid. The masked response reports UE and PE. An unmasked
-// UE reports only UE.
+// 32-bit denormal grid. The masked response reports underflow and inexact. An
+// unmasked underflow reports only underflow.
 #[test]
 fn a_tiny_result_exact_at_an_unbounded_exponent_is_exact_only_unmasked() {
-    let u = Unrounded::<Single>::new(false, -127, 1 << 63 | 1 << 40);
+    let u = Unrounded::<Single>::from_words(false, -127, 1 << 63 | 1 << 40, 0);
     let masked = <Single as Real>::round(u, Rounding::Nearest);
-    assert_eq!(masked.exceptions, Exceptions::UE | Exceptions::PE);
-    let unmasked = <Single as Real>::unmasked_exceptions(u, Rounding::Nearest);
-    assert_eq!(unmasked, Exceptions::UE);
+    assert_eq!(masked.flags, Flags::UNDERFLOW | Flags::INEXACT);
+    let unmasked = <Single as Real>::unmasked_flags(u, Rounding::Nearest);
+    assert_eq!(unmasked, Flags::UNDERFLOW);
 }
 
 // Half the smallest normal is exactly representable as a denormal.
 // The result is tiny but raises no exceptions.
 #[test]
 fn half_the_smallest_normal_is_an_exact_tiny_denormal() {
-    let single = Unrounded::<Single>::new(false, -127, 1 << 63);
-    let double = Unrounded::<Double>::new(false, -1023, 1 << 63);
+    let single = Unrounded::<Single>::from_words(false, -127, 1 << 63, 0);
+    let double = Unrounded::<Double>::from_words(false, -1023, 1 << 63, 0);
     for (subject, reference) in [
         check_single(single, Rounding::Nearest),
         check_double(double, Rounding::Nearest),
     ] {
         assert_eq!(subject, reference);
         assert!(subject.tiny);
-        assert_eq!(subject.exceptions, Exceptions::NONE);
+        assert_eq!(subject.flags, Flags::NONE);
     }
 }
 
@@ -536,7 +537,7 @@ fn half_the_smallest_normal_is_an_exact_tiny_denormal() {
 #[test]
 fn a_reduced_precision_tie_breaks_on_the_fraction_past_the_significand() {
     for (precision, below) in [(Precision::Single, 40), (Precision::Double, 11)] {
-        let tie = Unrounded::<Extended>::new(false, 0, 1 << 63 | 1 << (below - 1));
+        let tie = Unrounded::<Extended>::from_words(false, 0, 1 << 63 | 1 << (below - 1), 0);
         let (subject, reference) = check_extended(tie, Rounding::Nearest, precision);
         assert_eq!(subject, reference);
         assert!(!subject.rounded_up);
@@ -554,11 +555,11 @@ fn a_reduced_precision_tie_breaks_on_the_fraction_past_the_significand() {
 // so that input is not tiny.
 #[test]
 fn tininess_is_judged_after_rounding_with_the_exponent_unbounded() {
-    let all_ones = Unrounded::<Extended>::new(false, -16383, u64::MAX);
+    let all_ones = Unrounded::<Extended>::from_words(false, -16383, u64::MAX, 0);
     let (subject, reference) = check_extended(all_ones, Rounding::Nearest, Precision::Extended);
     assert_eq!(subject, reference);
     assert!(subject.tiny);
-    assert_eq!(subject.exceptions, Exceptions::UE | Exceptions::PE);
+    assert_eq!(subject.flags, Flags::UNDERFLOW | Flags::INEXACT);
     let past = Unrounded {
         extra: 1 << 63,
         ..all_ones
@@ -566,13 +567,13 @@ fn tininess_is_judged_after_rounding_with_the_exponent_unbounded() {
     let (subject, reference) = check_extended(past, Rounding::Nearest, Precision::Extended);
     assert_eq!(subject, reference);
     assert!(!subject.tiny);
-    assert_eq!(subject.exceptions, Exceptions::PE);
+    assert_eq!(subject.flags, Flags::INEXACT);
     // These 32- and 64-bit inputs sit just below the smallest normal.
     // Nearest rounding reaches that normal even with an unbounded exponent,
     // so the result is not tiny. Toward-zero rounding remains below it,
     // producing a tiny, inexact result.
-    let single = Unrounded::<Single>::new(false, -127, u64::MAX);
-    let double = Unrounded::<Double>::new(false, -1023, u64::MAX);
+    let single = Unrounded::<Single>::from_words(false, -127, u64::MAX, 0);
+    let double = Unrounded::<Double>::from_words(false, -1023, u64::MAX, 0);
     for (rounding, tiny) in [(Rounding::Nearest, false), (Rounding::TowardZero, true)] {
         for (subject, reference) in [
             check_single(single, rounding),
@@ -588,7 +589,7 @@ fn tininess_is_judged_after_rounding_with_the_exponent_unbounded() {
 // every precision. The result is the next power of two, with rounded_up set.
 #[test]
 fn a_carry_out_of_the_significand_rounds_up_at_every_precision() {
-    let all_ones = Unrounded::<Extended>::from_parts(false, 0, u64::MAX, 1);
+    let all_ones = Unrounded::<Extended>::from_words(false, 0, u64::MAX, 1);
     for precision in [Precision::Single, Precision::Double, Precision::Extended] {
         let (subject, reference) = check_extended(all_ones, Rounding::Up, precision);
         assert_eq!(subject, reference, "{precision:?}");
@@ -625,10 +626,10 @@ fn an_overflow_goes_to_an_infinity_or_the_largest_value_by_the_rounding() {
             };
             for past in [true, false] {
                 let offset = i32::from(past);
-                let single = Unrounded::<Single>::new(negative, 127 + offset, u64::MAX);
-                let double = Unrounded::<Double>::new(negative, 1023 + offset, u64::MAX);
+                let single = Unrounded::<Single>::from_words(negative, 127 + offset, u64::MAX, 0);
+                let double = Unrounded::<Double>::from_words(negative, 1023 + offset, u64::MAX, 0);
                 let extended =
-                    Unrounded::<Extended>::from_parts(negative, 16383 + offset, u64::MAX, u64::MAX);
+                    Unrounded::<Extended>::from_words(negative, 16383 + offset, u64::MAX, u64::MAX);
                 for (subject, reference) in [
                     check_single(single, rounding),
                     check_double(double, rounding),
@@ -638,7 +639,7 @@ fn an_overflow_goes_to_an_infinity_or_the_largest_value_by_the_rounding() {
                 ] {
                     let case = format!("{rounding:?}, negative {negative}, past {past}");
                     assert_eq!(subject, reference, "{case}");
-                    let overflows = subject.exceptions.contains(Exceptions::OE);
+                    let overflows = subject.flags.contains(Flags::OVERFLOW);
                     assert_eq!(overflows, past || away, "{case}");
                     assert_eq!(subject.magnitude == Magnitude::Infinity, away, "{case}");
                 }
@@ -671,7 +672,7 @@ fn a_denormal_sum_receives_the_adjusted_x87_underflow_result() {
             Rounding::Nearest,
         );
         assert_eq!(subject, expected, "{precision:?}");
-        assert!(subject.exceptions.contains(Exceptions::UE) && subject.tiny);
+        assert!(subject.flags.contains(Flags::UNDERFLOW) && subject.tiny);
     }
 }
 
@@ -695,22 +696,18 @@ fn binary_rounding_matches_the_model_in_every_mode() {
         let negative = rng.next() & 1 == 1;
         for rounding in ROUNDINGS {
             let exponent = (rng.next() % 2040) as i32 - 1020;
-            let u = Unrounded::<Double>::from_parts(negative, exponent, significand, extra);
+            let u = Unrounded::<Double>::from_words(negative, exponent, significand, extra);
             let (m, s) = exact(u);
-            let r = u
-                .round(rounding, Tininess::AfterRounding)
-                .map_exceptions(Exceptions::from);
+            let r = u.round(rounding, Tininess::AfterRounding);
             assert_eq!(
                 double_outcome(r),
                 reference(negative, m, s, DOUBLE, rounding, Tininess::AfterRounding)
             );
 
             let exponent = (rng.next() % 250) as i32 - 125;
-            let u = Unrounded::<Single>::from_parts(negative, exponent, significand, extra);
+            let u = Unrounded::<Single>::from_words(negative, exponent, significand, extra);
             let (m, s) = exact(u);
-            let r = u
-                .round(rounding, Tininess::BeforeRounding)
-                .map_exceptions(Exceptions::from);
+            let r = u.round(rounding, Tininess::BeforeRounding);
             assert_eq!(
                 single_outcome(r),
                 reference(negative, m, s, SINGLE, rounding, Tininess::BeforeRounding)
@@ -733,7 +730,7 @@ fn extended_rounding_matches_the_general_path_and_the_model() {
             2 => (rng.next() % 40_000) as i32 - 20_000,
             _ => (rng.next() % 32_000) as i32 - 16_000,
         };
-        let u = Unrounded::<Extended>::from_parts(negative, exponent, significand, extra);
+        let u = Unrounded::<Extended>::from_words(negative, exponent, significand, extra);
         let (m, s) = exact(u);
         for rounding in ROUNDINGS {
             for precision in PRECISIONS {
@@ -741,7 +738,7 @@ fn extended_rounding_matches_the_general_path_and_the_model() {
                     let r = u.round(rounding, precision, tininess);
                     assert_eq!(r, super::extended_general(u, rounding, precision, tininess));
                     assert_eq!(
-                        extended_outcome(r.map_exceptions(Exceptions::from)),
+                        extended_outcome(r),
                         reference(negative, m, s, extended_grid(precision), rounding, tininess)
                     );
                 }

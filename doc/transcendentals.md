@@ -141,11 +141,12 @@ sign.
 ## Delivery and evidence
 
 The finalizer rounds unfinished results at full extended precision in the
-caller's rounding mode and raises PE even for an exact result. Cosine of zero
-returns one directly. Cosine of a tiny nonzero angle goes through the finalizer
-and returns one with PE. Masked finalization also raises UE when the delivered
-exponent field is zero, including an exactly representable denormal such as the
-kernel result for sine of the smallest positive denormal.
+caller's rounding mode and raises inexact even for an exact result. Cosine of
+zero returns one directly. Cosine of a tiny nonzero angle goes through the
+finalizer and returns one with inexact. Masked finalization also raises
+underflow when the delivered exponent field is zero, including an exactly
+representable denormal such as the kernel result for sine of the smallest
+positive denormal.
 
 The schedules were reconstructed in C from published sources and measurements.
 One source is a reading of the Pentium's constant ROM from die photographs, and

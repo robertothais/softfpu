@@ -24,18 +24,44 @@
 // reports DE, and the records leave it out.
 
 use softfpu::x86::transcendental;
-use softfpu::x86::{self, Computed, Exceptions, Extended};
+use softfpu::x86::{Computed, Extended, Flags, Rounding};
 
 const RECORDS: &[u8] = include_bytes!("data/x87-transcendentals.bin");
 const SIZE: usize = 49;
 const COUNT: usize = 45_610;
 
-// Flags that a record holds.
-const FLAGS: u8 =
-    Exceptions::IE.0 | Exceptions::ZE.0 | Exceptions::OE.0 | Exceptions::UE.0 | Exceptions::PE.0;
+// The status-word bits of the flags that a record holds: IE in bit 0, ZE in
+// bit 2, OE in bit 3, UE in bit 4 and PE in bit 5.
+const STATUS_FLAGS: [(u8, Flags); 5] = [
+    (0, Flags::INVALID),
+    (2, Flags::DIVIDE_BY_ZERO),
+    (3, Flags::OVERFLOW),
+    (4, Flags::UNDERFLOW),
+    (5, Flags::INEXACT),
+];
+const STATUS_MASK: u8 = 0b11_1101;
 
 fn extended(bytes: &[u8]) -> Extended {
     Extended::from_bytes(bytes.try_into().expect("ten bytes"))
+}
+
+// Decodes the recorded control word's rounding-control field: 0 for nearest,
+// 1 for down, 2 for up and 3 for toward zero.
+fn rounding(field: u8) -> Rounding {
+    match field & 3 {
+        0 => Rounding::Nearest,
+        1 => Rounding::Down,
+        2 => Rounding::Up,
+        _ => Rounding::TowardZero,
+    }
+}
+
+// Decodes the flags in a recorded status word.
+fn flags(status: u8) -> Flags {
+    STATUS_FLAGS
+        .into_iter()
+        .filter(|(bit, _)| status >> bit & 1 != 0)
+        .fold(Flags::NONE, |all, (_, flag)| all | flag)
 }
 
 #[test]
@@ -46,7 +72,7 @@ fn the_kernels_reproduce_the_recorded_hardware_results() {
     for record in records {
         let id = u32::from_le_bytes(record[0..4].try_into().expect("four bytes"));
         let (instruction, before, after) = (record[4], record[6], record[7]);
-        let rounding = x86::rounding_from_bits(record[5]);
+        let rounding = rounding(record[5]);
         let (c1, c2) = (record[8] & 1 != 0, record[8] & 2 != 0);
         let (st0, st1) = (extended(&record[9..19]), extended(&record[19..29]));
         let (first, second) = (extended(&record[29..39]), extended(&record[39..49]));
@@ -73,14 +99,19 @@ fn the_kernels_reproduce_the_recorded_hardware_results() {
         };
         assert!(!c2, "record {id}: the kernel accepts the operand");
         assert_eq!(result.value, first, "record {id}: first result");
-        let mut raised = result.exceptions;
+        let mut raised = result.flags;
         let mut rounded_up = result.rounded_up;
         if let Some(cosine) = cosine {
             assert_eq!(cosine.value, second, "record {id}: second result");
-            raised |= cosine.exceptions;
+            raised |= cosine.flags;
             rounded_up = cosine.rounded_up;
         }
-        assert_eq!(after, before | (raised.0 & FLAGS), "record {id}: flags");
+        assert_eq!(flags(after), flags(before) | raised, "record {id}: flags");
+        assert_eq!(
+            after & !STATUS_MASK,
+            before & !STATUS_MASK,
+            "record {id}: other status bits"
+        );
         assert_eq!(rounded_up, c1, "record {id}: C1");
     }
 }

@@ -65,8 +65,6 @@ macro_rules! relation {
     }};
 }
 
-#[cold]
-#[inline(never)]
 fn unordered<T, N: NanPolicy<T>>(a: T, b: T, signalling: bool) -> (Relation, Flags) {
     (
         Relation::Unordered,

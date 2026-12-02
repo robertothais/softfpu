@@ -24,12 +24,10 @@ impl Flags {
 
     // Returns the five flags as bits 0 to 4, in the order of the constants
     // above.
-    #[inline]
     pub(crate) fn bits(self) -> u8 {
         self.0
     }
 
-    #[inline]
     pub(crate) fn from_bits(bits: u8) -> Flags {
         Flags(bits)
     }
@@ -68,8 +66,8 @@ impl BitOrAssign for Flags {
 pub struct Rounded<T, F = Flags> {
     /// Value delivered by the operation or range response.
     pub value: T,
-    /// Exceptions reported by the operation and its range response.
-    pub exceptions: F,
+    /// Flags reported by the operation and its range response.
+    pub flags: F,
     /// Whether rounding increased the magnitude after tie correction and carry.
     /// An overflow replacement with infinity sets this bit. Replacement with zero
     /// clears it. For a negative operand, increasing the magnitude moves away from zero.
@@ -84,11 +82,10 @@ pub struct Rounded<T, F = Flags> {
 impl<T, F> Rounded<T, F> {
     /// Builds a result that needed no rounding. `rounded_up` and `tiny` are
     /// clear.
-    #[inline]
-    pub fn exact(value: T, exceptions: F) -> Rounded<T, F> {
+    pub fn exact(value: T, flags: F) -> Rounded<T, F> {
         Rounded {
             value,
-            exceptions,
+            flags,
             rounded_up: false,
             tiny: false,
         }
@@ -98,16 +95,18 @@ impl<T, F> Rounded<T, F> {
     pub fn map<U>(self, f: impl FnOnce(T) -> U) -> Rounded<U, F> {
         Rounded {
             value: f(self.value),
-            exceptions: self.exceptions,
+            flags: self.flags,
             rounded_up: self.rounded_up,
             tiny: self.tiny,
         }
     }
 
-    pub(crate) fn map_exceptions<G>(self, f: impl FnOnce(F) -> G) -> Rounded<T, G> {
+    /// Applies `f` to the flags and preserves the value and rounding
+    /// indicators.
+    pub fn map_flags<G>(self, f: impl FnOnce(F) -> G) -> Rounded<T, G> {
         Rounded {
             value: self.value,
-            exceptions: f(self.exceptions),
+            flags: f(self.flags),
             rounded_up: self.rounded_up,
             tiny: self.tiny,
         }
@@ -127,17 +126,20 @@ pub enum Computed<T, F = Flags> {
 impl<T, F> Computed<T, F> {
     /// Returns a finished value with its flags and both rounding indicators clear.
     /// For an unfinished result, invokes `round` once and returns its result.
+    // Without the hint, its callers leave it out of line.
     #[inline]
     pub fn settle(self, round: impl FnOnce(Unrounded<T>) -> Rounded<T, F>) -> Rounded<T, F> {
         match self {
-            Computed::Finished(value, exceptions) => Rounded::exact(value, exceptions),
+            Computed::Finished(value, flags) => Rounded::exact(value, flags),
             Computed::Unfinished(intermediate) => round(intermediate),
         }
     }
 
-    pub(crate) fn map_exceptions<G>(self, f: impl FnOnce(F) -> G) -> Computed<T, G> {
+    /// Applies `f` to a finished result's flags. An unfinished result carries
+    /// no flags and is unchanged.
+    pub fn map_flags<G>(self, f: impl FnOnce(F) -> G) -> Computed<T, G> {
         match self {
-            Computed::Finished(value, exceptions) => Computed::Finished(value, f(exceptions)),
+            Computed::Finished(value, flags) => Computed::Finished(value, f(flags)),
             Computed::Unfinished(intermediate) => Computed::Unfinished(intermediate),
         }
     }
@@ -151,7 +153,7 @@ pub(crate) fn unfinished<T>(
     significand: u64,
     extra: u64,
 ) -> Computed<T> {
-    Computed::Unfinished(Unrounded::from_parts(
+    Computed::Unfinished(Unrounded::from_words(
         negative,
         exponent,
         significand,

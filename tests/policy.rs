@@ -129,11 +129,11 @@ fn nan_policy_controls_arithmetic_comparison_and_cross_format_conversion() {
 
     assert_eq!(
         <Single as x86::Real>::sqrt(s),
-        Computed::Finished(Single(0xFFC0_0001), x86::Exceptions::IE)
+        Computed::Finished(Single(0xFFC0_0001), x86::Flags::INVALID)
     );
     assert_eq!(
         <Double as x86::Real>::sqrt(d),
-        Computed::Finished(Double(0xFFF8_0000_0000_0001), x86::Exceptions::IE)
+        Computed::Finished(Double(0xFFF8_0000_0000_0001), x86::Flags::INVALID)
     );
     assert_eq!(
         x86::extended::sqrt(e),
@@ -142,7 +142,7 @@ fn nan_policy_controls_arithmetic_comparison_and_cross_format_conversion() {
                 sign_exponent: 0xFFFF,
                 significand: 0xC000_0000_0000_0001
             },
-            x86::Exceptions::IE
+            x86::Flags::INVALID
         )
     );
 }
@@ -187,7 +187,7 @@ fn integer_conversion_preserves_nan_and_overflow_causes() {
         assert_eq!(e.to_i64(rounding), Err(expected));
         assert_eq!(
             x86::extended::to_i64(e, rounding),
-            Rounded::exact(i64::MIN, x86::Exceptions::IE)
+            Rounded::exact(i64::MIN, x86::Flags::INVALID)
         );
     }
     assert_eq!(
@@ -222,7 +222,7 @@ fn rounding_at_the_positive_i64_limit_checks_the_rounded_integer() {
             halfway.to_i64(mode),
             Ok(Rounded {
                 value: i64::MAX,
-                exceptions: Flags::INEXACT,
+                flags: Flags::INEXACT,
                 rounded_up: false,
                 tiny: false,
             })
@@ -232,8 +232,8 @@ fn rounding_at_the_positive_i64_limit_checks_the_rounded_integer() {
 
 #[test]
 fn tininess_selection_changes_underflow_without_changing_the_rounded_value() {
-    let s = Unrounded::<Single>::new(false, -127, u64::MAX);
-    let d = Unrounded::<Double>::new(false, -1023, u64::MAX);
+    let s = Unrounded::<Single>::new(false, -127, u128::MAX << 64);
+    let d = Unrounded::<Double>::new(false, -1023, u128::MAX << 64);
     // The product is the smallest normal times (1 − 2^-126).
     let above_min = Extended {
         sign_exponent: 1,
@@ -251,8 +251,8 @@ fn tininess_selection_changes_underflow_without_changing_the_rounded_value() {
         assert_eq!(before.rounded_up, after.rounded_up);
         assert!(before.tiny);
         assert!(!after.tiny);
-        assert_eq!(before.exceptions, Flags::UNDERFLOW | Flags::INEXACT);
-        assert_eq!(after.exceptions, Flags::INEXACT);
+        assert_eq!(before.flags, Flags::UNDERFLOW | Flags::INEXACT);
+        assert_eq!(after.flags, Flags::INEXACT);
     }
     check(
         s.round(Rounding::Nearest, Tininess::BeforeRounding),

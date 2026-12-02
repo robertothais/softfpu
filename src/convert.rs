@@ -158,6 +158,7 @@ impl Extended {
 // to an integer. Returns the integer, whether it is inexact, and whether it
 // was rounded up. For exponent < 63 the integer is at most 2^63. At exponent 63
 // it is the significand, which can be any value up to u64::MAX.
+// Without the hint, its callers leave it out of line.
 #[inline]
 fn integral(
     significand: u64,
@@ -184,7 +185,10 @@ fn overflow(negative: bool) -> InvalidConversion {
 
 // Converts a finite nonzero value to a signed integer of `bits` bits, which
 // is 16, 32 or 64.
-#[inline(always)]
+// Forced in Wasm, where the hint alone leaves it out of line; natively, forcing
+// it leaves `to_integer` out of line.
+#[cfg_attr(target_arch = "wasm32", inline(always))]
+#[cfg_attr(not(target_arch = "wasm32"), inline)]
 fn finite_to_integer(
     negative: bool,
     exponent: i32,
@@ -210,12 +214,13 @@ fn finite_to_integer(
     };
     Ok(Rounded {
         value,
-        exceptions: Flags::INEXACT.when(inexact),
+        flags: Flags::INEXACT.when(inexact),
         rounded_up: up,
         tiny: false,
     })
 }
 
+// Without the hint, its callers leave it out of line.
 #[inline]
 fn to_integer<T: Format>(
     x: T,
@@ -234,7 +239,7 @@ fn to_integer<T: Format>(
     match packed & 3 {
         0 => Ok(Rounded {
             value: packed as i64 >> 32,
-            exceptions: Flags::INEXACT.when(packed & 4 != 0),
+            flags: Flags::INEXACT.when(packed & 4 != 0),
             rounded_up: packed & 8 != 0,
             tiny: false,
         }),
@@ -246,8 +251,6 @@ fn to_integer<T: Format>(
 
 // Converts a zero, a denormal, an infinity or a NaN. It also takes any
 // noncanonical 80-bit encoding, whose result is unspecified.
-#[cold]
-#[inline(never)]
 fn to_integer_slow<T: Format>(x: T, rounding: Rounding, bits: u32) -> u64 {
     let decoded = x.decode();
     match decoded.class {
@@ -263,7 +266,7 @@ fn to_integer_slow<T: Format>(x: T, rounding: Rounding, bits: u32) -> u64 {
         ) {
             Ok(rounded) => {
                 (rounded.value as u64) << 32
-                    | u64::from(rounded.exceptions.contains(Flags::INEXACT)) << 2
+                    | u64::from(rounded.flags.contains(Flags::INEXACT)) << 2
                     | u64::from(rounded.rounded_up) << 3
             }
             Err(InvalidConversion::PositiveOverflow) => 2,
@@ -295,8 +298,8 @@ fn widen<S: Format, T: Format, N: NanPolicy<S> + NanPolicy<T>>(x: S) -> (T, Flag
     widen_slow::<S, T, N>(x)
 }
 
+// Cold, so that its callers inline the common path.
 #[cold]
-#[inline(never)]
 fn widen_slow<S: Format, T: Format, N: NanPolicy<S> + NanPolicy<T>>(x: S) -> (T, Flags) {
     let decoded = x.decode();
     match decoded.class {
@@ -322,8 +325,8 @@ fn narrow<S: Format, T: Format, N: NanPolicy<S> + NanPolicy<T>>(x: S) -> Compute
     narrow_slow::<S, T, N>(x).into_computed()
 }
 
+// Cold, so that its callers inline the common path.
 #[cold]
-#[inline(never)]
 fn narrow_slow<S: Format, T: Format, N: NanPolicy<S> + NanPolicy<T>>(x: S) -> Return {
     let decoded = x.decode();
     match decoded.class {
@@ -372,7 +375,7 @@ fn round_to_integral<N: NanPolicy<Extended>>(x: Extended, rounding: Rounding) ->
             };
             Rounded {
                 value,
-                exceptions: Flags::INEXACT.when(inexact),
+                flags: Flags::INEXACT.when(inexact),
                 rounded_up: up,
                 tiny: false,
             }

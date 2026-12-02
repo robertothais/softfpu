@@ -5,10 +5,10 @@ Addition, subtraction, multiplication, division and square root are correctly
 rounded and report exception flags. The library uses only `core` and requires no
 allocation or global state.
 
-**Intel x87 transcendentals.** softfpu implements all eight x87 transcendental
-instructions. Its result bits and status flags matched Intel hardware on every
-operand tested, even when Intel's `fsin` differed from the correctly rounded
-sine in the last bit.
+**Intel x87 transcendentals.** softfpu computes the results of all eight x87
+transcendental instructions. Its result bits and status flags matched Intel
+hardware on every operand tested, even when Intel's `fsin` differed from the
+correctly rounded sine in the last bit.
 [Hardware evidence](doc/transcendentals.md#delivery-and-evidence)
 
 **Arithmetic throughput.** In benchmarks of 64- and 80-bit addition,
@@ -32,7 +32,7 @@ let ten = Double::from_i32(10);
 let quotient = math::divide(one, ten);
 
 assert_eq!(quotient.value, Double(0.1_f64.to_bits()));
-assert_eq!(quotient.exceptions, Flags::INEXACT);
+assert_eq!(quotient.flags, Flags::INEXACT);
 ```
 
 `math` works with both `Single` and `Double` and rounds to nearest, ties to
@@ -59,12 +59,13 @@ NaN policy.
   - x86 NaN selection. SSE operations on 32 and 64 bits prefer the first
     operand. x87 operations on 80 bits choose by signalling state, significand
     and sign.
-  - The six architectural `Exceptions` (`IE`, `DE`, `ZE`, `OE`, `UE`, `PE`) and
-    integer-indefinite results for failed conversions.
+  - Integer-indefinite results for failed conversions.
   - x87 precision control at 24, 53 and 64 bits over the 15-bit extended
     exponent.
   - The values of `fscale`, `fxtract`, `fprem`, `fprem1` and the packed BCD
     instructions, including the progress of a partial remainder.
+  - The x87 constants of `fld1`, `fldl2t`, `fldl2e`, `fldpi`, `fldlg2`, `fldln2`
+    and `fldz`, rounded under the rounding control.
   - x87 transcendentals: `sin` (`fsin`), `cos` (`fcos`), `sin_cos` (`fsincos`),
     `tan` (`fptan`), `atan2` (`fpatan`), `exp2m1` (`f2xm1`), `y_log2` (`fyl2x`)
     and `y_log2p1` (`fyl2xp1`).
@@ -80,7 +81,7 @@ with the x87 exponent adjustment.
 
 ```rust
 use softfpu::Computed;
-use softfpu::x86::{self, Exceptions, Extended, Precision, Rounding};
+use softfpu::x86::{self, Extended, Flags, Precision, Rounding};
 
 let min_normal = Extended { sign_exponent: 0x0001, significand: 1 << 63 };
 let half = Extended { sign_exponent: 0x3FFE, significand: 1 << 63 };
@@ -90,22 +91,22 @@ let Computed::Unfinished(u) = x86::extended::multiply(min_normal, half) else {
 };
 
 // Half the smallest normal number is an exact denormal. Masked rounding
-// raises no UE.
+// raises no underflow.
 let masked = x86::extended::round(u, Rounding::Nearest, Precision::Extended);
 assert!(masked.tiny);
 assert_eq!(masked.value.exponent(), 0);
 
-// With UE unmasked, the result is normal and its exponent is adjusted by
-// 24,576.
+// With underflow unmasked, the result is normal and its exponent is adjusted
+// by 24,576.
 let unmasked = x86::extended::round_unmasked(u, Rounding::Nearest, Precision::Extended);
-assert!(unmasked.exceptions.contains(Exceptions::UE));
+assert!(unmasked.flags.contains(Flags::UNDERFLOW));
 assert_eq!(unmasked.value.exponent(), 24_576);
 ```
 
 ### x87 transcendentals
 
 ```rust
-use softfpu::x86::{self, Exceptions, Extended, Rounding};
+use softfpu::x86::{self, Extended, Flags, Rounding};
 
 let one = Extended::from_i64(1);
 
@@ -113,13 +114,10 @@ let one = Extended::from_i64(1);
 // and preserves ST(0) in that case.
 let computed = x86::transcendental::cos(one).expect("1 is in range for fcos");
 let cos = computed.settle(|u| x86::transcendental::round(u, Rounding::Nearest));
-assert!(cos.exceptions.contains(Exceptions::PE));
+assert!(cos.flags.contains(Flags::INEXACT));
 ```
 
 ## The x87 transcendentals
-
-Intel's `f2xm1(+1)` returns exactly 1 and still raises the precision exception
-(`PE`). softfpu reproduces both the value and the flag.
 
 The x87 algorithms were reconstructed from the Intel SDM, Intel's 2015 paper on
 trigonometric range reduction, Ken Shirriff's
@@ -127,6 +125,10 @@ trigonometric range reduction, Ken Shirriff's
 from die photographs, and measurements on hardware. Targeted comparisons
 distinguished many intermediate rounding steps, and several steps remain
 assumptions. [Hardware evidence](doc/transcendentals.md#delivery-and-evidence)
+
+The reconstruction reproduces Intel's quirks along with its values. For example,
+Intel's `f2xm1(+1)` returns exactly 1 and still raises the precision exception
+(`PE`), and so does softfpu's.
 
 ## Implementation
 

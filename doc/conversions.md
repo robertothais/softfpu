@@ -27,7 +27,7 @@ exponents the conversion rounds first, then compares the result with `2^(w − 1
 an i16 under round-toward-zero and overflows under round-to-nearest. The
 negative endpoint fits exactly, including `i64::MIN`. NaNs and out-of-range
 values return distinct errors. The x86 facade maps either error to the integer
-indefinite and IE alone.
+indefinite and invalid alone.
 
 ## Conversion from a signed integer
 

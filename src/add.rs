@@ -48,7 +48,6 @@ trait Addition: Format {
         self.is_normal() & other.is_normal()
     }
 
-    #[inline]
     fn sum_inline(
         a_negative: bool,
         a_exponent: i32,
@@ -62,7 +61,6 @@ trait Addition: Format {
 
     // Returns the sum of two finite nonzero values. The 80-bit format uses
     // the 128-bit form, `sum128`, and the others use the 64-bit form, `sum64`.
-    #[inline(always)]
     fn sum(
         a_negative: bool,
         a_exponent: i32,
@@ -82,7 +80,6 @@ impl Addition for Double {}
 impl Addition for Extended {
     // A difference of magnitudes with equal or adjacent exponents goes to the
     // slow path. It is the only sum that can cancel by more than one place.
-    #[inline]
     fn inline(self, other: Extended, subtract: bool) -> bool {
         let (a, b) = (
             self.sign_exponent,
@@ -103,6 +100,7 @@ impl Addition for Extended {
         integers & fields & !cancels
     }
 
+    // Without the hint, its callers leave it out of line.
     #[inline]
     fn sum_inline(
         a_negative: bool,
@@ -115,7 +113,8 @@ impl Addition for Extended {
         far128(a_negative, a_exponent, a, b_negative, b_exponent, b)
     }
 
-    #[inline(always)]
+    // Without the hint, its callers leave it out of line.
+    #[inline]
     fn sum(
         a_negative: bool,
         a_exponent: i32,
@@ -130,6 +129,7 @@ impl Addition for Extended {
 
 // Adds signed normalized magnitudes whose difference cannot cancel by more
 // than one bit. Always returns Some for these inputs.
+// Forced: with the hint alone, `slow` leaves it out of line.
 #[inline(always)]
 fn far128(
     a_negative: bool,
@@ -192,7 +192,8 @@ fn near(a_negative: bool, a_exponent: i32, b_negative: bool, b_exponent: i32) ->
 
 // Returns the general 128-bit sum. It handles the cancelling case itself and
 // passes every other sum to `far128`.
-#[inline(always)]
+// Without the hint, its callers leave it out of line.
+#[inline]
 fn sum128(
     a_negative: bool,
     a_exponent: i32,
@@ -210,6 +211,7 @@ fn sum128(
 // Returns the difference of two magnitudes whose exponents are equal or
 // adjacent. The difference is exact, with at most 65 significant bits.
 // Returns None for a zero difference.
+// Forced: with the hint alone, `slow` leaves it out of line.
 #[inline(always)]
 fn near128(
     a_negative: bool,
@@ -257,7 +259,8 @@ fn near128(
 
 // Adds signed magnitudes for binary32 and binary64 in one word. Both input
 // significands leave at least two low bits clear (doc/addition.md#binary32-and-binary64).
-#[inline(always)]
+// Without the hint, its callers leave it out of line.
+#[inline]
 fn sum64(
     a_negative: bool,
     a_exponent: i32,
@@ -308,6 +311,7 @@ fn sum64(
 
 // Handles normal pairs inline except for extended differences that can
 // cancel by more than one bit.
+// Forced: with the hint alone, its callers leave it out of line.
 #[inline(always)]
 fn add<T: Addition, N: NanPolicy<T>>(
     x: T,
@@ -334,8 +338,8 @@ fn add<T: Addition, N: NanPolicy<T>>(
     slow::<T, N>(x, y, subtract, rounding).into_computed()
 }
 
+// Cold, so that its callers inline the common path.
 #[cold]
-#[inline(never)]
 fn slow<T: Addition, N: NanPolicy<T>>(x: T, y: T, subtract: bool, rounding: Rounding) -> Return {
     let (a, b) = (x.decode(), y.decode());
     let b_negative = b.negative ^ subtract;

@@ -24,6 +24,7 @@ impl_sqrt!(Double, double);
 impl_sqrt!(Extended, extended);
 
 // Dispatches the positive finite magnitude to its format's kernel.
+// Without the hint, its callers leave it out of line.
 #[inline]
 fn sqrt<T: Format, N: NanPolicy<T>>(
     x: T,
@@ -36,8 +37,6 @@ fn sqrt<T: Format, N: NanPolicy<T>>(
     slow::<T, N>(x).into_computed()
 }
 
-#[cold]
-#[inline(never)]
 fn slow<T: Format, N: NanPolicy<T>>(x: T) -> Return {
     let a = x.decode();
     match a.class {
@@ -68,6 +67,7 @@ const fn seed_table() -> [u16; 1024] {
 }
 
 // Computes 66 leading root bits and a sticky bit for extended precision.
+// Without the hint, its callers leave it out of line.
 #[inline]
 fn extended(operand: Magnitude) -> UnroundedMagnitude {
     // Represent the integer radicand as x:low. Its root has exponent e >> 1.
@@ -125,7 +125,6 @@ fn extended(operand: Magnitude) -> UnroundedMagnitude {
 }
 
 // Computes the 55-bit binary64 root from the first reciprocal refinement.
-#[inline]
 fn double(operand: Magnitude) -> UnroundedMagnitude {
     let odd = (operand.exponent & 1) as u32;
     let x = operand.significand >> (1 - odd);
@@ -153,7 +152,6 @@ fn double(operand: Magnitude) -> UnroundedMagnitude {
 }
 
 // Computes the 26-bit binary32 root from g without a further refinement.
-#[inline]
 fn single(operand: Magnitude) -> UnroundedMagnitude {
     let odd = (operand.exponent & 1) as u32;
     let x = operand.significand >> (1 - odd);

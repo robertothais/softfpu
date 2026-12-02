@@ -35,7 +35,6 @@ trait Multiplication: Format {
 impl Multiplication for Single {
     // The 48-bit product of two 24-bit significands takes one 64-bit
     // multiply.
-    #[inline]
     fn product(a: u64, b: u64) -> (u64, u64) {
         (((a >> 40) * (b >> 40)) << 16, 0)
     }
@@ -45,7 +44,6 @@ impl Multiplication for Double {
     // For two 53-bit significands, the high word of the product holds every
     // bit that the rounding reads and ten more. The low word is therefore
     // folded into the high word's last bit as stickiness.
-    #[inline]
     fn product(a: u64, b: u64) -> (u64, u64) {
         let (high, low) = product128(a, b);
         (high | u64::from(low != 0), 0)
@@ -53,7 +51,6 @@ impl Multiplication for Double {
 }
 
 impl Multiplication for Extended {
-    #[inline]
     fn product(a: u64, b: u64) -> (u64, u64) {
         product128(a, b)
     }
@@ -93,7 +90,6 @@ fn product128_from_halves(a: u64, b: u64) -> (u64, u64) {
 // in all three formats. The product of two normalized
 // 64-bit significands is exact in 128 bits and lies in [2^126, 2^128), so it
 // needs at most a one-place shift (doc/multiplication.md#product-width).
-#[inline]
 fn product<T: Multiplication>(
     negative: bool,
     a_exponent: i32,
@@ -124,8 +120,8 @@ fn multiply<T: Multiplication, N: NanPolicy<T>>(x: T, y: T) -> Computed<T> {
     slow::<T, N>(x, y).into_computed()
 }
 
+// Cold, so that its callers inline the common path.
 #[cold]
-#[inline(never)]
 fn slow<T: Multiplication, N: NanPolicy<T>>(x: T, y: T) -> Return {
     let (a, b) = (x.decode(), y.decode());
     let negative = a.negative != b.negative;

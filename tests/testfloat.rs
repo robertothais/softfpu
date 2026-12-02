@@ -17,7 +17,7 @@ use std::io::{BufRead, BufReader};
 use std::process::{Command, Stdio};
 
 use softfpu::x86::{
-    Double, Exceptions, Extended, Precision, Real, Relation, Rounding, Single, double, extended,
+    Double, Extended, Flags, Precision, Real, Relation, Rounding, Single, double, extended,
 };
 
 const NEAREST: &[(&str, Rounding)] = &[("near_even", Rounding::Nearest)];
@@ -153,12 +153,9 @@ fn apply(
     words: &[&str],
     rounding: Rounding,
     precision: Precision,
-) -> (String, Exceptions) {
+) -> (String, Flags) {
     match (function, words) {
-        ("i64_to_extF80", [a]) => (
-            extended(Extended::from_i64(hex(a) as i64)),
-            Exceptions::NONE,
-        ),
+        ("i64_to_extF80", [a]) => (extended(Extended::from_i64(hex(a) as i64)), Flags::NONE),
         ("f32_to_extF80", [a]) => {
             let (value, exceptions) = extended::from_single(Single(hex(a) as u32));
             (extended(value), exceptions)
@@ -170,12 +167,12 @@ fn apply(
         ("extF80_to_f64", [a]) => {
             let rounded = extended::to_double(parse_extended(a))
                 .settle(|u| <Double as Real>::round(u, rounding));
-            (format!("{:016X}", rounded.value.0), rounded.exceptions)
+            (format!("{:016X}", rounded.value.0), rounded.flags)
         }
         ("extF80_div", [a, b]) => {
             let quotient = extended::divide(parse_extended(a), parse_extended(b));
             let rounded = quotient.settle(|u| extended::round(u, rounding, precision));
-            (extended(rounded.value), rounded.exceptions)
+            (extended(rounded.value), rounded.flags)
         }
         ("extF80_add" | "extF80_sub" | "extF80_mul", [a, b]) => {
             let (a, b) = (parse_extended(a), parse_extended(b));
@@ -185,12 +182,12 @@ fn apply(
                 _ => extended::multiply(a, b),
             };
             let rounded = computed.settle(|u| extended::round(u, rounding, precision));
-            (extended(rounded.value), rounded.exceptions)
+            (extended(rounded.value), rounded.flags)
         }
         ("extF80_sqrt", [a]) => {
             let rounded = extended::sqrt(parse_extended(a))
                 .settle(|u| extended::round(u, rounding, precision));
-            (extended(rounded.value), rounded.exceptions)
+            (extended(rounded.value), rounded.flags)
         }
         // FPREM1 reduces partially when the exponents are 64 or more apart, so
         // the test repeats it, as a guest program does.
@@ -200,27 +197,27 @@ fn apply(
                 let (computed, reduction) = extended::remainder_nearest(a, b);
                 let rounded = computed.settle(|u| extended::round(u, rounding, precision));
                 if reduction != Some(extended::Reduction::Partial) {
-                    break (extended(rounded.value), rounded.exceptions);
+                    break (extended(rounded.value), rounded.flags);
                 }
                 a = rounded.value;
             }
         }
         ("extF80_roundToInt", [a]) => {
             let rounded = extended::round_to_integral(parse_extended(a), rounding);
-            (extended(rounded.value), rounded.exceptions)
+            (extended(rounded.value), rounded.flags)
         }
         ("extF80_to_f32", [a]) => {
             let rounded = extended::to_single(parse_extended(a))
                 .settle(|u| <Single as Real>::round(u, rounding));
-            (format!("{:08X}", rounded.value.0), rounded.exceptions)
+            (format!("{:08X}", rounded.value.0), rounded.flags)
         }
         ("extF80_to_i32", [a]) => {
             let rounded = extended::to_i32(parse_extended(a), rounding);
-            (format!("{:08X}", rounded.value), rounded.exceptions)
+            (format!("{:08X}", rounded.value), rounded.flags)
         }
         ("extF80_to_i64", [a]) => {
             let rounded = extended::to_i64(parse_extended(a), rounding);
-            (format!("{:016X}", rounded.value), rounded.exceptions)
+            (format!("{:016X}", rounded.value), rounded.flags)
         }
         // In every format, eq uses quiet comparison while le and lt use
         // signalling comparison. Explicit _quiet or _signaling names override this.
@@ -256,17 +253,17 @@ fn apply(
                 _ => <Double as Real>::divide(a, b),
             };
             let rounded = computed.settle(|u| <Double as Real>::round(u, rounding));
-            (format!("{:016X}", rounded.value.0), rounded.exceptions)
+            (format!("{:016X}", rounded.value.0), rounded.flags)
         }
         ("f64_sqrt", [a]) => {
             let rounded = <Double as Real>::sqrt(Double(hex(a) as u64))
                 .settle(|u| <Double as Real>::round(u, rounding));
-            (format!("{:016X}", rounded.value.0), rounded.exceptions)
+            (format!("{:016X}", rounded.value.0), rounded.flags)
         }
         ("f64_to_f32", [a]) => {
             let rounded = double::to_single(Double(hex(a) as u64))
                 .settle(|u| <Single as Real>::round(u, rounding));
-            (format!("{:08X}", rounded.value.0), rounded.exceptions)
+            (format!("{:08X}", rounded.value.0), rounded.flags)
         }
         ("f32_to_f64", [a]) => {
             let (value, exceptions) = double::from_single(Single(hex(a) as u32));
@@ -275,11 +272,11 @@ fn apply(
         ("i32_to_f64", [a]) => {
             let rounded = <Double as Real>::from_i32(hex(a) as i32)
                 .settle(|u| <Double as Real>::round(u, rounding));
-            (format!("{:016X}", rounded.value.0), rounded.exceptions)
+            (format!("{:016X}", rounded.value.0), rounded.flags)
         }
         ("f64_to_i32", [a]) => {
             let rounded = <Double as Real>::to_i32(Double(hex(a) as u64), rounding);
-            (format!("{:08X}", rounded.value), rounded.exceptions)
+            (format!("{:08X}", rounded.value), rounded.flags)
         }
         ("f32_add" | "f32_sub" | "f32_mul" | "f32_div", [a, b]) => {
             let (a, b) = (Single(hex(a) as u32), Single(hex(b) as u32));
@@ -290,39 +287,39 @@ fn apply(
                 _ => <Single as Real>::divide(a, b),
             };
             let rounded = computed.settle(|u| <Single as Real>::round(u, rounding));
-            (format!("{:08X}", rounded.value.0), rounded.exceptions)
+            (format!("{:08X}", rounded.value.0), rounded.flags)
         }
         ("f32_sqrt", [a]) => {
             let rounded = <Single as Real>::sqrt(Single(hex(a) as u32))
                 .settle(|u| <Single as Real>::round(u, rounding));
-            (format!("{:08X}", rounded.value.0), rounded.exceptions)
+            (format!("{:08X}", rounded.value.0), rounded.flags)
         }
         ("i32_to_f32", [a]) => {
             let rounded = <Single as Real>::from_i32(hex(a) as i32)
                 .settle(|u| <Single as Real>::round(u, rounding));
-            (format!("{:08X}", rounded.value.0), rounded.exceptions)
+            (format!("{:08X}", rounded.value.0), rounded.flags)
         }
         ("f32_to_i32", [a]) => {
             let rounded = <Single as Real>::to_i32(Single(hex(a) as u32), rounding);
-            (format!("{:08X}", rounded.value), rounded.exceptions)
+            (format!("{:08X}", rounded.value), rounded.flags)
         }
         ("i64_to_f64", [a]) => {
             let rounded = <Double as Real>::from_i64(hex(a) as i64)
                 .settle(|u| <Double as Real>::round(u, rounding));
-            (format!("{:016X}", rounded.value.0), rounded.exceptions)
+            (format!("{:016X}", rounded.value.0), rounded.flags)
         }
         ("i64_to_f32", [a]) => {
             let rounded = <Single as Real>::from_i64(hex(a) as i64)
                 .settle(|u| <Single as Real>::round(u, rounding));
-            (format!("{:08X}", rounded.value.0), rounded.exceptions)
+            (format!("{:08X}", rounded.value.0), rounded.flags)
         }
         ("f64_to_i64", [a]) => {
             let rounded = <Double as Real>::to_i64(Double(hex(a) as u64), rounding);
-            (format!("{:016X}", rounded.value), rounded.exceptions)
+            (format!("{:016X}", rounded.value), rounded.flags)
         }
         ("f32_to_i64", [a]) => {
             let rounded = <Single as Real>::to_i64(Single(hex(a) as u32), rounding);
-            (format!("{:016X}", rounded.value), rounded.exceptions)
+            (format!("{:016X}", rounded.value), rounded.flags)
         }
         _ => panic!("no function {function} of {} operands", words.len()),
     }
@@ -330,16 +327,13 @@ fn apply(
 
 // Encodes TestFloat flags from low to high bit.
 // The order is inexact, underflow, overflow, infinite, and invalid.
-fn testfloat_flags(e: Exceptions) -> u8 {
-    let supported =
-        Exceptions::IE | Exceptions::ZE | Exceptions::OE | Exceptions::UE | Exceptions::PE;
-    assert_eq!(e & supported, e, "unexpected facade exceptions {e:?}");
+fn testfloat_flags(e: Flags) -> u8 {
     [
-        Exceptions::PE,
-        Exceptions::UE,
-        Exceptions::OE,
-        Exceptions::ZE,
-        Exceptions::IE,
+        Flags::INEXACT,
+        Flags::UNDERFLOW,
+        Flags::OVERFLOW,
+        Flags::DIVIDE_BY_ZERO,
+        Flags::INVALID,
     ]
     .iter()
     .enumerate()

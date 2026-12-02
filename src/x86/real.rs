@@ -1,17 +1,30 @@
 // The SSE operations on binary32 and binary64.
 
-use super::{Computed, Exceptions, Rounded, X86, indefinite};
+use super::{Computed, Flags, Rounded, X86, indefinite};
 use crate::nan::NanPolicy;
 use crate::{Double, Relation, Rounding, Single, Tininess, Unrounded, round};
 
 /// SSE arithmetic shared by binary32 and binary64. These associated functions
-/// use [`super::X86`] and report architectural exception bits.
+/// use [`super::X86`] and report [`Flags`].
 pub trait Real: Copy {
     /// The default NaN. It is negative and quiet, with a zero payload.
     const DEFAULT_NAN: Self;
 
     /// Tests whether the operand is a signalling NaN.
     fn is_signalling_nan(value: Self) -> bool;
+
+    /// Returns the sign bit, including for zero and NaN.
+    fn negative(value: Self) -> bool;
+
+    /// Tests whether the operand is a NaN.
+    fn is_nan(value: Self) -> bool;
+
+    /// Tests whether the operand is denormal: a zero exponent field and a
+    /// nonzero fraction.
+    fn is_denormal(value: Self) -> bool;
+
+    /// Encodes zero with the given sign.
+    fn zero(negative: bool) -> Self;
 
     /// Adds two lanes. See [`crate::Single::add`] for the operand cases.
     /// NaNs and exceptions follow the [x86 rules](super).
@@ -35,14 +48,14 @@ pub trait Real: Copy {
 
     /// Compares two lanes. See [`crate::Single::compare`] for the operand cases.
     /// NaNs and exceptions follow the [x86 rules](super).
-    fn compare(a: Self, b: Self, signalling: bool) -> (Relation, Exceptions);
+    fn compare(a: Self, b: Self, signalling: bool) -> (Relation, Flags);
 
     /// Converts a signed 32-bit integer. Binary64 finishes exactly. A nonzero
     /// binary32 result goes through the destination rounding.
     fn from_i32(value: i32) -> Computed<Self>;
 
     /// Rounds to the destination integer width. NaN, infinity or an out-of-range
-    /// rounded value returns the most negative integer with IE alone.
+    /// rounded value returns the most negative integer with invalid alone.
     fn to_i32(value: Self, rounding: Rounding) -> Rounded<i32>;
 
     /// Converts a signed 64-bit integer. A nonzero result goes through the
@@ -50,7 +63,7 @@ pub trait Real: Copy {
     fn from_i64(value: i64) -> Computed<Self>;
 
     /// Rounds to a signed 64-bit integer. NaN, infinity or an out-of-range
-    /// rounded value returns the most negative integer with IE alone.
+    /// rounded value returns the most negative integer with invalid alone.
     fn to_i64(value: Self, rounding: Rounding) -> Rounded<i64>;
 
     /// Applies the masked response. It rounds on the format's grid, overflows
@@ -58,10 +71,11 @@ pub trait Real: Copy {
     /// denormal grid.
     fn round(value: Unrounded<Self>, rounding: Rounding) -> Rounded<Self>;
 
-    /// Returns OE for overflow, UE for a tiny result and PE for inexact rounding
-    /// at the format's precision with an unbounded exponent. The instruction
+    /// Returns the flags of the unmasked response: overflow for a result above
+    /// the format's range, underflow for a tiny result and inexact for inexact
+    /// rounding at the format's precision with an unbounded exponent. The instruction
     /// caller suppresses the destination write.
-    fn unmasked_exceptions(value: Unrounded<Self>, rounding: Rounding) -> Exceptions;
+    fn unmasked_flags(value: Unrounded<Self>, rounding: Rounding) -> Flags;
 }
 
 macro_rules! real_methods {
@@ -74,35 +88,53 @@ macro_rules! real_methods {
         }
 
         #[inline]
+        fn negative(value: Self) -> bool {
+            value.negative()
+        }
+
+        #[inline]
+        fn is_nan(value: Self) -> bool {
+            value.is_nan()
+        }
+
+        #[inline]
+        fn is_denormal(value: Self) -> bool {
+            value.is_denormal()
+        }
+
+        #[inline]
+        fn zero(negative: bool) -> Self {
+            Self::zero(negative)
+        }
+
+        #[inline]
         fn add(a: Self, b: Self, rounding: Rounding) -> Computed<Self> {
-            a.add::<X86>(b, rounding).map_exceptions(Exceptions::from)
+            a.add::<X86>(b, rounding)
         }
 
         #[inline]
         fn subtract(a: Self, b: Self, rounding: Rounding) -> Computed<Self> {
             a.subtract::<X86>(b, rounding)
-                .map_exceptions(Exceptions::from)
         }
 
         #[inline]
         fn multiply(a: Self, b: Self) -> Computed<Self> {
-            a.multiply::<X86>(b).map_exceptions(Exceptions::from)
+            a.multiply::<X86>(b)
         }
 
         #[inline]
         fn divide(a: Self, b: Self) -> Computed<Self> {
-            a.divide::<X86>(b).map_exceptions(Exceptions::from)
+            a.divide::<X86>(b)
         }
 
         #[inline]
         fn sqrt(a: Self) -> Computed<Self> {
-            a.sqrt::<X86>().map_exceptions(Exceptions::from)
+            a.sqrt::<X86>()
         }
 
         #[inline]
-        fn compare(a: Self, b: Self, signalling: bool) -> (Relation, Exceptions) {
-            let (relation, flags) = a.compare::<X86>(b, signalling);
-            (relation, Exceptions::from(flags))
+        fn compare(a: Self, b: Self, signalling: bool) -> (Relation, Flags) {
+            a.compare::<X86>(b, signalling)
         }
 
         #[inline]
@@ -112,7 +144,7 @@ macro_rules! real_methods {
 
         #[inline]
         fn from_i64(value: i64) -> Computed<Self> {
-            Self::from_i64(value).map_exceptions(Exceptions::from)
+            Self::from_i64(value)
         }
 
         #[inline]
@@ -122,19 +154,17 @@ macro_rules! real_methods {
 
         #[inline]
         fn round(value: Unrounded<Self>, rounding: Rounding) -> Rounded<Self> {
-            value
-                .round(rounding, Tininess::AfterRounding)
-                .map_exceptions(Exceptions::from)
+            value.round(rounding, Tininess::AfterRounding)
         }
 
         #[inline]
-        fn unmasked_exceptions(value: Unrounded<Self>, rounding: Rounding) -> Exceptions {
+        fn unmasked_flags(value: Unrounded<Self>, rounding: Rounding) -> Flags {
             let (negative, exponent, significand, extra) = value.parts();
             let (exponent, _, inexact, _) =
                 round::unbounded(negative, exponent, significand, extra, rounding, $discarded);
-            Exceptions::OE.when(exponent > $max)
-                | Exceptions::UE.when(exponent < $min)
-                | Exceptions::PE.when(inexact)
+            Flags::OVERFLOW.when(exponent > $max)
+                | Flags::UNDERFLOW.when(exponent < $min)
+                | Flags::INEXACT.when(inexact)
         }
     };
 }
@@ -144,7 +174,7 @@ impl Real for Single {
 
     #[inline]
     fn from_i32(value: i32) -> Computed<Single> {
-        Single::from_i32(value).map_exceptions(Exceptions::from)
+        Single::from_i32(value)
     }
 }
 
@@ -154,6 +184,6 @@ impl Real for Double {
     // The conversion is exact, so the result is always Finished.
     #[inline]
     fn from_i32(value: i32) -> Computed<Double> {
-        Computed::Finished(Double::from_i32(value), Exceptions::NONE)
+        Computed::Finished(Double::from_i32(value), Flags::NONE)
     }
 }
