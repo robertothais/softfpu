@@ -8,7 +8,9 @@ allocation or global state.
 **Intel x87 transcendentals.** softfpu computes the results of all eight x87
 transcendental instructions. Its result bits and status flags matched Intel
 hardware on every operand tested, even when Intel's `fsin` differed from the
-correctly rounded sine in the last bit.
+correctly rounded sine in the last bit. In the
+[x87 survey](https://x87survey.org/results), every reported Intel processor,
+from the original Pentium onward, matches softfpu.
 [Hardware evidence](doc/transcendentals.md#delivery-and-evidence)
 
 **Arithmetic throughput.** In benchmarks of 64- and 80-bit addition,

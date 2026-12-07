@@ -1,4 +1,4 @@
-// Module-level rounding model. An independent integer reference rounds the exact
+// Rounding model. An independent integer reference rounds the exact
 // input on the destination grid and with an unbounded exponent. It checks the
 // value, flags, magnitude increment and tininess for masked and unmasked responses.
 

@@ -154,10 +154,12 @@ the reconstruction corrected eight of its rows. The C reconstruction was
 compared with one Intel processor over 13.9 billion instruction executions. The
 Rust port was compared with the reference on worked examples, intermediate
 steps, recordings and seeded instruction cases. A second Intel processor, of a
-different core design, also reproduced the 89,436 recordings. Some inner
-rounding choices in the direct sine, cosine and logarithm series and three
-FPATAN steps have no known input that distinguishes them from alternatives.
-Hardware agreement covers the tested operands.
+different core design, also reproduced the 89,436 recordings. The
+[x87 survey](https://x87survey.org/results) compares the crate itself with
+hardware, and every reported Intel processor, from the original Pentium onward,
+matches softfpu. Some inner rounding choices in the direct sine, cosine and
+logarithm series and three FPATAN steps have no known input that distinguishes
+them from alternatives. Hardware agreement covers the tested operands.
 
 `tests/transcendental.rs` replays the 45,610 recordings that have every
 exception masked and valid operands. The other recordings exercise unmasked
